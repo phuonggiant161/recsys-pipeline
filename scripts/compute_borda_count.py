@@ -1,8 +1,10 @@
 """
 Compute Borda Count rankings for the thesis Results section.
 
-Single input:  results/_summary/performance_summary.xlsx (sheet long_all_results)
-Output root:   results/borda_count/{overall,coldstart_user,longtail_item}/
+Single input:  results/_summary/performance_summary_mean.xlsx (sheet long_all_results,
+               mean over runs A-E, written by aggregate_runs.py)
+Output root:   results/borda_count_mean/{overall,coldstart_user,longtail_item}/
+               (read by export_borda_tables.py)
 
 Three analyses, each producing 01_full_borda_count.xlsx, 02_borda_by_dataset.xlsx,
 03_final_borda.xlsx:
@@ -36,32 +38,31 @@ import pandas as pd
 # ── Paths ─────────────────────────────────────────────────────────────────────
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-INPUT_XLSX   = PROJECT_ROOT / "results" / "_summary" / "performance_summary.xlsx"
-OUTPUT_ROOT  = PROJECT_ROOT / "results" / "borda_count"
+INPUT_XLSX   = PROJECT_ROOT / "results" / "_summary" / "performance_summary_mean.xlsx"
+OUTPUT_ROOT  = PROJECT_ROOT / "results" / "borda_count_mean"
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-N_ALGORITHMS   = 8
+N_ALGORITHMS   = 9               # Random, Pop, ItemKNN, VSM, BPR, NeuMF, LightGCN, SASRec, TwoTower
 CUTOFF         = 20
 METRIC_COL     = "nDCG"          # long_all_results: metric column name for the main (non-grouped) nDCG
-EXPECTED_SUM   = sum(range(N_ALGORITHMS))  # 7+6+...+0 = 28
+EXPECTED_SUM   = sum(range(N_ALGORITHMS))  # 8+7+...+0 = 36
 
 # user_group / item_group label -> source column in long_all_results
+# (the former 21-40 and 41+ groups are replaced by a single 21+ group)
 USER_GROUP_SRC_COL = {
     "U1":     "nDCG_u1",
     "U2_5":   "nDCG_u2_5",
     "U6_10":  "nDCG_u6_10",
     "U11_20": "nDCG_u11_20",
-    "U21_40": "nDCG_u21_40",
-    "U41+":   "nDCG_u41plus",
+    "U21+":   "nDCG_u21plus",
 }
 ITEM_GROUP_SRC_COL = {
     "Pop1":     "nDCG_pop1",
     "Pop2_5":   "nDCG_pop2_5",
     "Pop6_10":  "nDCG_pop6_10",
     "Pop11_20": "nDCG_pop11_20",
-    "Pop21_40": "nDCG_pop21_40",
-    "Pop41+":   "nDCG_pop41plus",
+    "Pop21+":   "nDCG_pop21plus",
 }
 USER_GROUP_ORDER = list(USER_GROUP_SRC_COL.keys())
 ITEM_GROUP_ORDER = list(ITEM_GROUP_SRC_COL.keys())
@@ -562,9 +563,9 @@ def run_longtail_item(df: pd.DataFrame, issues: list[dict]) -> dict:
 #
 # Fixed thresholds (do not change here -- see the task spec):
 #   Cold     = U1, U2_5                          (<=5 historical interactions)
-#   NonCold  = U6_10, U11_20, U21_40, U41+        (>5 historical interactions)
+#   NonCold  = U6_10, U11_20, U21+                (>5 historical interactions)
 #   LongTail = Pop1, Pop2_5, Pop6_10, Pop11_20    (<=20 historical interactions)
-#   Head     = Pop21_40, Pop41+                   (>20 historical interactions)
+#   Head     = Pop21+                             (>20 historical interactions)
 #
 # These are built DIRECTLY from the ballot-level full_df already produced by
 # run_group_analysis (i.e. the exact 01_full_borda_count data) -- never from
@@ -579,29 +580,29 @@ def run_longtail_item(df: pd.DataFrame, issues: list[dict]) -> dict:
 # milestones -- see overall/01_full_borda_count.xlsx for the exact per-dataset
 # AIU values behind each level.
 AIU_LEVEL_DISPLAY = {
-    "AIU_L1": "<2", "AIU_L2": "4", "AIU_L3": "9", "AIU_L4": "15", "AIU_L5": ">20",
+    "AIU_L1": "2", "AIU_L2": "4", "AIU_L3": "9", "AIU_L4": "15", "AIU_L5": "24",
 }
 
 USER_COLLAPSE_MAP = {
     "U1": "Cold", "U2_5": "Cold",
-    "U6_10": "NonCold", "U11_20": "NonCold", "U21_40": "NonCold", "U41+": "NonCold",
+    "U6_10": "NonCold", "U11_20": "NonCold", "U21+": "NonCold",
 }
 USER_SEGMENT_ORDER = ["Cold", "NonCold"]
 USER_SEGMENT_DISPLAY = {"Cold": "Cold-start (≤5)", "NonCold": "Non-cold-start (>5)"}
 USER_EXPECTED_BY_SEGMENT = {
     "Cold": ["U1", "U2_5"],
-    "NonCold": ["U6_10", "U11_20", "U21_40", "U41+"],
+    "NonCold": ["U6_10", "U11_20", "U21+"],
 }
 
 ITEM_COLLAPSE_MAP = {
     "Pop1": "LongTail", "Pop2_5": "LongTail", "Pop6_10": "LongTail", "Pop11_20": "LongTail",
-    "Pop21_40": "Head", "Pop41+": "Head",
+    "Pop21+": "Head",
 }
 ITEM_SEGMENT_ORDER = ["LongTail", "Head"]
 ITEM_SEGMENT_DISPLAY = {"LongTail": "Long-tail (≤20)", "Head": "Head (>20)"}
 ITEM_EXPECTED_BY_SEGMENT = {
     "LongTail": ["Pop1", "Pop2_5", "Pop6_10", "Pop11_20"],
-    "Head": ["Pop21_40", "Pop41+"],
+    "Head": ["Pop21+"],
 }
 
 
@@ -717,7 +718,7 @@ def collapse_and_aggregate(
     if not rank_rows:
         issues.append({
             "analysis": analysis_name, "ballot": "", "issue_type": "no_data",
-            "detail": "No dataset x segment group had all 8 models -- collapsed analysis produced no output.",
+            "detail": f"No dataset x segment group had all {N_ALGORITHMS} models -- collapsed analysis produced no output.",
         })
         return None
 
@@ -878,7 +879,7 @@ def run_longtail_segments(
 # across the project's chart outputs, without importing that module (it has
 # a different input/pipeline and no "grouped segment bar" chart type).
 _CHART_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728",
-                 "#9467bd", "#8c564b", "#e377c2", "#7f7f7f"]
+                 "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22"]
 
 
 def plot_segment_borda_chart(

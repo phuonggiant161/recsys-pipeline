@@ -36,8 +36,11 @@ COLD_U1_METRICS  = ["Recall_u1", "nDCG_u1"]
 # Elliot native → canonical:  ARP→AveragePopularity, APLT→TailPercentage (rename at collect time)
 # RecBole source: *_evaluation.tsv written by external/recbole/run_evaluation.py (already canonical)
 BEYOND_ACCURACY_METRICS = ["ItemCoverage", "AveragePopularity", "Gini", "TailPercentage"]
-POP_GROUP_SUFFIXES  = ["pop1", "pop2_5", "pop6_10", "pop11_20", "pop21_40", "pop41plus"]
-USER_GROUP_SUFFIXES = ["u1", "u2_5", "u6_10", "u11_20", "u21_40", "u41plus"]
+# The 21-40 and 41+ groups are replaced by a single 21+ group, read directly
+# from the result files (RecBole ndcg_u21plus / ndcg_pop21plus, Elliot
+# nDCG_u21plus / nDCG_pop21plus).
+POP_GROUP_SUFFIXES  = ["pop1", "pop2_5", "pop6_10", "pop11_20", "pop21plus"]
+USER_GROUP_SUFFIXES = ["u1", "u2_5", "u6_10", "u11_20", "u21plus"]
 POP_METRICS  = [f"Recall_{s}" for s in POP_GROUP_SUFFIXES] + [f"nDCG_{s}" for s in POP_GROUP_SUFFIXES]
 USER_METRICS = [f"Recall_{s}" for s in USER_GROUP_SUFFIXES] + [f"nDCG_{s}" for s in USER_GROUP_SUFFIXES]
 # Coarser popularity groups derived from the fine groups above (not read from
@@ -46,18 +49,14 @@ USER_METRICS = [f"Recall_{s}" for s in USER_GROUP_SUFFIXES] + [f"nDCG_{s}" for s
 # merged value is the user-count-weighted mean of its fine groups.
 MERGED_POP_GROUPS: dict[str, list[str]] = {
     "pop1_20":   ["pop1", "pop2_5", "pop6_10", "pop11_20"],
-    "pop21plus": ["pop21_40", "pop41plus"],
 }
 MERGED_POP_METRICS = [f"{m}_{s}" for s in MERGED_POP_GROUPS for m in ("Recall", "nDCG")]
 
-# Low-support rule for group metrics (random strategy only): within a dataset,
-# a variant's group value is flagged when that variant holds less than this
-# share of the group's test users summed over all random variants. Flagged
-# values stay in the workbook; charts and Borda drop them via low_support_*.
-USER_GROUP_MIN_SHARE = 0.005
-POP_GROUP_MIN_SHARE  = 0.01
-# Also flagged when the variant has this many test users or fewer, regardless of share.
-GROUP_MAX_FLAGGED_USERS = 10
+# Low-support rule for group metrics (random strategy only), identical for user
+# and popularity groups: a variant's group value is flagged when the group's
+# eligible test users are below this share of all test users of that variant.
+# Flagged values stay in the workbook; charts and Borda drop them via low_support_*.
+GROUP_MIN_SHARE = 0.005
 # Full metric set carried through build_long / check_and_dedup / build_wide
 RESULT_METRICS = MAIN_METRICS + BEYOND_ACCURACY_METRICS + POP_METRICS + USER_METRICS + MERGED_POP_METRICS
 
@@ -82,7 +81,7 @@ _RECBOLE_EVAL_COL: dict[str, str] = {
     **{f"ndcg_{s}":   f"nDCG_{s}"   for s in USER_GROUP_SUFFIXES},
 }
 
-EXPECTED_MODELS  = ["VSM", "FunkSVD", "ItemKNN", "BPR"]
+EXPECTED_MODELS  = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower"]
 EXPECTED_CUTOFFS = [10, 20, 50]
 VALID_STRATEGIES = {"base", "random", "head", "tail"}
 
@@ -104,10 +103,16 @@ SPARSITY_DISPLAY_RENAME = {"oss_pct": "MD", "uss": "AIU", "iss": "AII"}
 # Default expected framework(s) per model — used ONLY when the model is not
 # detected in any framework from actual data AND no CLI override is given.
 DEFAULT_MODEL_FRAMEWORKS: dict[str, list[str]] = {
-    "VSM":     ["elliot"],
-    "FunkSVD": ["elliot"],
-    "ItemKNN": ["elliot"],
-    "BPR":     ["recbole"],
+    "VSM":      ["elliot"],
+    "FunkSVD":  ["elliot"],
+    "ItemKNN":  ["recbole"],
+    "BPR":      ["recbole"],
+    "Random":   ["recbole"],
+    "Pop":      ["recbole"],
+    "NeuMF":    ["recbole"],
+    "LightGCN": ["recbole"],
+    "SASRec":   ["recbole"],
+    "TwoTower": ["recbole"],
 }
 
 # Short canonical name lookup (prefix of full model string, lowercased)
@@ -199,16 +204,14 @@ _LOCAL_USER_BINS: list[tuple] = [
     ("u2_5",    lambda c: 2 <= c <= 5),
     ("u6_10",   lambda c: 6 <= c <= 10),
     ("u11_20",  lambda c: 11 <= c <= 20),
-    ("u21_40",  lambda c: 21 <= c <= 40),
-    ("u41plus", lambda c: c >= 41),
+    ("u21plus", lambda c: c >= 21),
 ]
 _LOCAL_POP_BINS: list[tuple] = [
     ("pop1",      lambda c: c == 1),
     ("pop2_5",    lambda c: 2 <= c <= 5),
     ("pop6_10",   lambda c: 6 <= c <= 10),
     ("pop11_20",  lambda c: 11 <= c <= 20),
-    ("pop21_40",  lambda c: 21 <= c <= 40),
-    ("pop41plus", lambda c: c >= 41),
+    ("pop21plus", lambda c: c >= 21),
 ]
 
 # Map canonical metric name → eligibility-cache key used by compute_group_eligibility.
@@ -267,6 +270,7 @@ def compute_group_eligibility(exp_name: str, processed_root: Path) -> dict[str, 
     item_train_counts = train_df.groupby(i_col).size()
 
     test_users_set = set(test_df[tu_col].unique())
+    result["n_test_users"] = len(test_users_set)
     # {user: set(test items)} — used for pop-group eligibility check
     test_items_by_user: dict = test_df.groupby(tu_col)[ti_col].agg(set).to_dict()
 
@@ -851,25 +855,23 @@ def add_merged_pop_metrics(df: pd.DataFrame, processed_root: Path) -> pd.DataFra
 def add_group_support(df: pd.DataFrame, processed_root: Path) -> pd.DataFrame:
     """Add n_test_{group} (eligible test users) and low_support_{group} flags.
 
-    A random-strategy value is flagged when its share of the group's test users
-    (summed per dataset over the random variants) is below the group's min share,
-    or when it has GROUP_MAX_FLAGGED_USERS test users or fewer. Other strategies
-    are never flagged."""
+    A random-strategy value is flagged when the group's eligible test users make
+    up < GROUP_MIN_SHARE of all test users (n_test_users) of that variant.
+    Other strategies are never flagged. aggregate_runs.py re-derives the flags
+    from the share averaged over runs A-E."""
     df = df.copy()
-    groups = ([(s, "user", USER_GROUP_MIN_SHARE) for s in USER_GROUP_SUFFIXES]
-              + [(s, "pop", POP_GROUP_MIN_SHARE) for s in POP_GROUP_SUFFIXES])
+    groups = ([(s, "user", GROUP_MIN_SHARE) for s in USER_GROUP_SUFFIXES]
+              + [(s, "pop", GROUP_MIN_SHARE) for s in POP_GROUP_SUFFIXES])
     elig = {exp: compute_group_eligibility(exp, processed_root) for exp in df["experiment"].unique()}
     for suffix, kind, _ in groups:
         df[f"n_test_{suffix}"] = df["experiment"].map(
             lambda e: elig[e].get(f"{kind}_{suffix}", np.nan) if elig[e] else np.nan)
 
-    random_exps = df[df["strategy"] == "random"].drop_duplicates("experiment")
+    df["n_test_users"] = df["experiment"].map(
+        lambda e: elig[e].get("n_test_users", np.nan) if elig[e] else np.nan)
     for suffix, _, min_share in groups:
-        totals = random_exps.groupby("dataset")[f"n_test_{suffix}"].sum()
-        n_test = df[f"n_test_{suffix}"]
-        share = n_test / df["dataset"].map(totals)
-        df[f"low_support_{suffix}"] = (df["strategy"] == "random") & (
-            (share < min_share) | (n_test <= GROUP_MAX_FLAGGED_USERS))
+        share = df[f"n_test_{suffix}"] / df["n_test_users"]
+        df[f"low_support_{suffix}"] = (df["strategy"] == "random") & (share < min_share)
     return df
 
 

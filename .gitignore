@@ -18,7 +18,9 @@ logs/
 log_tensorboard/
 
 # All experiment outputs (results, checkpoints, figures, summaries)
-results/
+results/*
+# Thesis tables + p-values (aggregate_runs.py / export_borda_tables.py) are tracked
+!results/performance/
 
 # Elliot outputs written to external/results/ (generated, not source)
 external/results/
