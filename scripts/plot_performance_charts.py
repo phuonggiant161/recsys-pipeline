@@ -21,7 +21,7 @@ unchanged for backward compatibility):
 
 Usage:
     python scripts/plot_performance_charts.py
-    python scripts/plot_performance_charts.py --input results/_summary/performance_summary.xlsx
+    python scripts/plot_performance_charts.py --input results/_summary/performance_summary_mean.xlsx
     python scripts/plot_performance_charts.py --output-dir results/figures/performance_charts
     python scripts/plot_performance_charts.py --gini-keep-frac 0.1
     python scripts/plot_performance_charts.py --processed-dir data/processed
@@ -62,16 +62,16 @@ plt.rcParams.update(
 # ── Paths ─────────────────────────────────────────────────────────────────────
 
 PROJECT_ROOT   = Path(__file__).resolve().parent.parent
-DEFAULT_INPUT  = PROJECT_ROOT / "results" / "_summary" / "performance_summary.xlsx"
+DEFAULT_INPUT  = PROJECT_ROOT / "results" / "_summary" / "performance_summary_mean.xlsx"
 DEFAULT_OUTDIR = PROJECT_ROOT / "results" / "figures" / "performance_charts"
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 SAVE_DPI    = 300
-MODEL_ORDER = ["VSM", "ItemKNN", "FunkSVD", "BPR", "NeuMF"]
+MODEL_ORDER = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower", "FunkSVD"]
 
 _BASE_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728",
-                "#9467bd", "#8c564b", "#e377c2", "#7f7f7f"]
+                "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"]
 _LINESTYLES  = ["-", "--", "-.", ":", (0, (3, 1, 1, 1))]
 _MARKERS     = ["o", "s", "D", "^", "v", "P", "X", "*"]
 
@@ -84,10 +84,10 @@ BEYOND_ACCURACY_METRICS = ["ItemCoverage", "AveragePopularity", "Gini", "TailPer
 # performance_summary.xlsx). Renamed to avoid confusion with the unrelated
 # "gini" chart group (item_gini/user_gini dataset-sparsity x-axes).
 BEYOND_ACCURACY_DISPLAY = {"Gini": "Diversity"}
-POP_GROUP_SUFFIXES      = ["pop1", "pop2_5", "pop6_10", "pop11_20", "pop21_40", "pop41plus"]
-USER_GROUP_SUFFIXES     = ["u1", "u2_5", "u6_10", "u11_20", "u21_40", "u41plus"]
-POP_GROUP_LABELS        = ["Pop 1", "Pop 2-5", "Pop 6-10", "Pop 11-20", "Pop 21-40", "Pop 41+"]
-USER_GROUP_LABELS       = ["U 1", "U 2-5", "U 6-10", "U 11-20", "U 21-40", "U 41+"]
+POP_GROUP_SUFFIXES      = ["pop1", "pop2_5", "pop6_10", "pop11_20", "pop21plus"]
+USER_GROUP_SUFFIXES     = ["u1", "u2_5", "u6_10", "u11_20", "u21plus"]
+POP_GROUP_LABELS        = ["Pop 1", "Pop 2-5", "Pop 6-10", "Pop 11-20", "Pop 21+"]
+USER_GROUP_LABELS       = ["U 1", "U 2-5", "U 6-10", "U 11-20", "U 21+"]
 MERGED_POP_GROUP_SUFFIXES = ["pop1_20", "pop21plus"]
 MERGED_POP_GROUP_LABELS   = ["Pop 1-20", "Pop 21+"]
 RANDOM_CUTOFFS          = [10, 20, 50]
@@ -126,8 +126,7 @@ _DIST_POP_BINS = [
     ("pop2_5",    lambda c: 2 <= c <= 5),
     ("pop6_10",   lambda c: 6 <= c <= 10),
     ("pop11_20",  lambda c: 11 <= c <= 20),
-    ("pop21_40",  lambda c: 21 <= c <= 40),
-    ("pop41plus", lambda c: c >= 41),
+    ("pop21plus", lambda c: c >= 21),
 ]
 
 # User activity group bins (matches pipeline group spec)
@@ -136,8 +135,7 @@ _DIST_USER_BINS = [
     ("u2_5",     lambda c: 2 <= c <= 5),
     ("u6_10",    lambda c: 6 <= c <= 10),
     ("u11_20",   lambda c: 11 <= c <= 20),
-    ("u21_40",   lambda c: 21 <= c <= 40),
-    ("u41plus",  lambda c: c >= 41),
+    ("u21plus",  lambda c: c >= 21),
 ]
 
 # Sequential color palette for stacked bars (dark-red → orange → gold → green → blue → purple)
@@ -232,6 +230,28 @@ def assert_no_duplicates(df: pd.DataFrame, key_cols: list[str]):
 
 def _keep_frac_mask(df: pd.DataFrame, target: float) -> pd.Series:
     return np.isclose(df["keep_frac"].astype(float), target, rtol=0, atol=1e-9)
+
+
+def _cross_variant_mask(df: pd.DataFrame, gini_keep_frac: float) -> pd.Series:
+    """Rows of the head / random / tail variants compared in the cross-variant
+    (Gini) charts, chosen per dataset: the target keep_frac is gini_keep_frac
+    when the dataset has a head variant there, otherwise the dataset's own head
+    keep_frac (e.g. Amazon: head 0.2, tail 0.19, random 0.2); each strategy then
+    contributes its variant with the keep_frac closest to that target."""
+    mask = pd.Series(False, index=df.index)
+    for _, d in df.groupby("dataset"):
+        kf = d["keep_frac"].astype(float)
+        heads = sorted(kf[d["strategy"].eq("head")].unique())
+        target = gini_keep_frac
+        if heads and not any(np.isclose(h, gini_keep_frac, atol=1e-9) for h in heads):
+            target = heads[0]
+        for strat in ("head", "random", "tail"):
+            s_kf = kf[d["strategy"].eq(strat)]
+            if s_kf.empty:
+                continue
+            best = min(s_kf.unique(), key=lambda k: abs(k - target))
+            mask |= df.index.isin(s_kf.index[np.isclose(s_kf, best, atol=1e-9)])
+    return mask
 
 
 # ── Metric completeness check ─────────────────────────────────────────────────
@@ -337,13 +357,18 @@ def plot_single_metric_chart(
     if pd.notna(y_max) and y_max > 0.02:
         ax.set_ylim(bottom=0)
     # 3 decimals collapse neighbouring ticks into the same label for tiny values
-    decimals = 3 if pd.notna(y_max) and y_max >= 0.01 else 4
+    # Fewest decimals that label every tick exactly (steps like 0.0025 need 4,
+    # steps like 0.005 need 3), the same for all ticks of the axis.
+    ticks = [t for t in ax.get_yticks() if np.isfinite(t)]
+    decimals = next((d for d in range(1, 7)
+                     if all(abs(round(t, d) - t) < 1e-12 for t in ticks)), 4)
     ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:.{decimals}f}"))
 
-    # Gini charts: annotate strategy names at each x position
+    # Gini charts: annotate strategy names at each x position that has data
+    # (e.g. Amazon head has no Pop21+ test users, so no "head" label there)
     if annotate_strategy and "strategy" in sub.columns:
         strat_x = (
-            sub.dropna(subset=[x_col])
+            sub.dropna(subset=[x_col, y_col])
                .groupby("strategy")[x_col].first()
                .sort_values()
         )
@@ -358,15 +383,25 @@ def plot_single_metric_chart(
                 fontsize=7, color="#333333",
                 annotation_clip=False,
             )
+        ax.xaxis.labelpad = 14  # keep the strategy names clear of the axis label
 
-    # Legend back inside the axes (compact width matters -- these charts get
-    # pasted two-per-row in Word, so the saved PNG must stay narrow). Tighter
-    # spacing params keep the box small even at a slightly larger font.
+    # AIU axis: label ticks with the rounded AIU milestones used in the thesis
+    # (2, 4, 9, 15, 24), placed at the actual (mean) AIU of each level.
+    if x_col == X_AXIS_MAP["aiu"][0]:
+        xs = pd.Series(sub[x_col].dropna().unique())
+        ticks = xs.groupby(xs.round().astype(int)).mean()
+        ax.set_xticks(ticks.to_numpy())
+        ax.set_xticklabels([str(k) for k in ticks.index])
+
+    # Legend below the axes so it never covers data points; several columns
+    # keep the saved PNG narrow (charts are pasted two-per-row in Word).
     ax.legend(
-        loc="best", framealpha=0.9, fontsize=11,
-        handlelength=1.4, labelspacing=0.3, borderpad=0.4, handletextpad=0.5,
+        loc="upper center", bbox_to_anchor=(0.5, -0.24 if annotate_strategy else -0.17),
+        ncol=min(5, len(labels)),
+        frameon=False, fontsize=10,
+        handlelength=1.8, columnspacing=1.0, labelspacing=0.3, handletextpad=0.4,
     )
-    fig.tight_layout(rect=[0, 0.04, 1, 1])
+    fig.tight_layout()
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=SAVE_DPI, bbox_inches="tight")
@@ -627,7 +662,7 @@ def generate_gini_charts(
         ds_sub = df[
             df["dataset"].eq(ds)
             & df["strategy"].isin(GINI_STRATEGIES)
-            & _keep_frac_mask(df, gini_keep_frac)
+            & _cross_variant_mask(df, gini_keep_frac)
         ].copy()
 
         if ds_sub.empty:
@@ -693,7 +728,7 @@ def generate_gini_charts(
                 for y_metric in MAIN_METRICS:
                     out_path = metric_dir / f"{_metric_filename(y_metric)}_vs_{gini_key}.png"
                     title = (
-                        f"{ds_label} keep_frac={gini_keep_frac}: "
+                        f"{ds_label} head/random/tail (AIU {round(ds_sub['AIU'].mean())}): "
                         f"{y_metric}@{cutoff} vs {gini_label}"
                     )
                     result = plot_single_metric_chart(
@@ -727,7 +762,7 @@ def generate_gini_charts(
                             / f"{_metric_filename(pop_metric)}_vs_{gini_key}.png"
                         )
                         title = (
-                            f"{ds_label} keep_frac={gini_keep_frac}: "
+                            f"{ds_label} head/random/tail (AIU {round(ds_sub['AIU'].mean())}): "
                             f"{pop_display}@{cutoff} vs {gini_label}"
                         )
                         result = plot_single_metric_chart(
@@ -951,7 +986,7 @@ def _generate_cross_variant_charts(
         ds_sub = df[
             df["dataset"].eq(ds)
             & df["strategy"].isin(CROSS_STRATEGIES)
-            & _keep_frac_mask(df, gini_keep_frac)
+            & _cross_variant_mask(df, gini_keep_frac)
             & df["cutoff"].eq(cutoff)
         ].copy()
 
@@ -1005,7 +1040,7 @@ def _generate_cross_variant_charts(
                 / f"{_metric_filename(y_metric)}_vs_{x_key}.png"
             )
             title = (
-                f"{ds_label} keep_frac={gini_keep_frac}: "
+                f"{ds_label} head/random/tail (AIU {round(ds_sub['AIU'].mean())}): "
                 f"{y_metric}@{cutoff} vs {_title_x_label(x_key, x_label)}"
             )
             result = plot_single_metric_chart(
