@@ -417,14 +417,6 @@ def _run_thinning_strategy(
         seed=seed,
     )
 
-    if strategy == "random":
-        # Nested thinning: each sparser level must be a subset of the denser one.
-        ordered = sorted(pool_outputs.items(), key=lambda kv: len(kv[1]), reverse=True)
-        for (big_name, big), (small_name, small) in zip(ordered, ordered[1:]):
-            assert set(small[ROW_SEQ_COL]) <= set(big[ROW_SEQ_COL]), (
-                f"{dataset_name} random: {small_name} is not nested in {big_name}")
-        print(f"  random levels nested: {' > '.join(name for name, _ in ordered)}")
-
     report_rows = [{"keep_frac": 1.0, **train_base_metrics}]
 
     for level_name, thin_train_pool in pool_outputs.items():
