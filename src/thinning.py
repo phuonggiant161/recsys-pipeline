@@ -238,17 +238,12 @@ def generate_random_thinning_levels(
 
     All outputs share the same user set and item set as df.
 
-    The levels are NESTED (T5 ⊂ T4 ⊂ ... ⊂ T1): every level uses the same seed,
-    the protected rows are identical for all levels (computed on the same df),
-    and df.sample(n, random_state=seed) on the same remainder takes the first n
-    rows of one fixed permutation, so a smaller sample is a prefix of a larger one.
-
     Returns
     -------
     {level_name: thinned_df}  e.g. {"keep0.1": df_thin, "keep0.5": df_thin2}
     """
     outputs: dict[str, pd.DataFrame] = {}
-    for kf in keep_fracs:
+    for i, kf in enumerate(keep_fracs, start=1):
         level_name = f"keep{kf:g}"
         outputs[level_name] = thin_with_protected_user_item_interactions(
             df=df,
@@ -257,7 +252,7 @@ def generate_random_thinning_levels(
             timestamp_col=timestamp_col,
             keep_frac=kf,
             thinning_func=random_thin_interactions,
-            seed=seed,
+            seed=seed + i,
         )
     return outputs
 
