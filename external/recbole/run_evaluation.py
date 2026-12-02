@@ -522,7 +522,18 @@ def _run_external_recommendations(
 _SUPPORTED_FRAMEWORK_ARTIFACT = {
     ("recbole", "checkpoint"),
     ("librecommender", "recommendations"),
+    ("elliot", "recommendations"),
 }
+
+
+def _is_unmasked_elliot(meta: dict) -> bool:
+    """Elliot recommendation artifacts are evaluated only after
+    scripts/run_elliot.py has masked validation items and cut the list back to
+    Top-K for TEST users (metadata flag valid_masked=True). A raw Elliot TSV
+    (e.g. legacy FunkSVD, or a run without masking) covers all users and still
+    contains validation items, so it is never fed to the evaluator."""
+    return (meta.get("framework"), meta.get("artifact_type")) == ("elliot", "recommendations") \
+        and not meta.get("valid_masked")
 
 
 def _discover_pairs(filter_str: str | None, model_filter: str | None) -> list[tuple[str, str]]:
@@ -544,6 +555,13 @@ def _discover_pairs(filter_str: str | None, model_filter: str | None) -> list[tu
             if (meta.get("framework"), meta.get("artifact_type")) not in _SUPPORTED_FRAMEWORK_ARTIFACT:
                 continue
             model = artifact_file.stem
+            if _is_unmasked_elliot(meta):
+                if not model_filter or model.lower() in {
+                    m.strip().lower() for m in model_filter.split(",") if m.strip()
+                }:
+                    print(f"  [SKIP] {dataset}/{model}: Elliot artifact is not validation-masked "
+                          f"(re-run scripts/run_elliot.py)")
+                continue
             # model_filter may be a comma-separated list, e.g. "Random,Pop"
             if model_filter and model.lower() not in {
                 m.strip().lower() for m in model_filter.split(",") if m.strip()
@@ -569,7 +587,13 @@ def _dispatch_artifact(meta: dict, overwrite: bool, dataset_name: str, model_nam
             meta["_resolved_path"], overwrite=overwrite,
             dataset_name=dataset_name, model_name=model_name,
         )
-    else:  # ("librecommender", "recommendations")
+    else:  # ("librecommender" | "elliot", "recommendations") -- shared external path
+        if _is_unmasked_elliot(meta):
+            raise RuntimeError(
+                f"Elliot artifact for dataset={dataset_name!r} model={model_name!r} is not "
+                f"validation-masked ({meta.get('selected_artifact')}). Re-run "
+                f"scripts/run_elliot.py so it writes the Top-K *_validmasked.tsv."
+            )
         return _run_external_recommendations(
             meta["_resolved_path"], overwrite=overwrite,
             dataset_name=dataset_name, model_name=model_name,

@@ -103,7 +103,7 @@ SPARSITY_DISPLAY_RENAME = {"oss_pct": "MD", "uss": "AIU", "iss": "AII"}
 # Default expected framework(s) per model — used ONLY when the model is not
 # detected in any framework from actual data AND no CLI override is given.
 DEFAULT_MODEL_FRAMEWORKS: dict[str, list[str]] = {
-    "VSM":      ["elliot"],
+    "VSM":      ["recbole"],
     "FunkSVD":  ["elliot"],
     "ItemKNN":  ["recbole"],
     "BPR":      ["recbole"],
@@ -114,6 +114,12 @@ DEFAULT_MODEL_FRAMEWORKS: dict[str, list[str]] = {
     "SASRec":   ["recbole"],
     "TwoTower": ["recbole"],
 }
+
+# Models trained by Elliot but evaluated by RecBole (external/recbole/run_evaluation.py
+# on the validation-masked Top-K TSV written by scripts/run_elliot.py). Their
+# Elliot-native *_cutoff_*.tsv rows are computed on the UNMASKED list, so they
+# are dropped and only the RecBole *_evaluation.tsv rows are reported.
+RECBOLE_EVALUATED_ELLIOT_MODELS = {"VSM"}
 
 # Short canonical name lookup (prefix of full model string, lowercased)
 _MODEL_NORM: dict[str, str] = {
@@ -1079,7 +1085,7 @@ def parse_args():
         help=(
             "Override model→framework mapping for coverage. "
             "E.g. 'ItemKNN:elliot,recbole' BPR:recbole'. "
-            "Default: VSM/FunkSVD→elliot, ItemKNN/BPR→recbole."
+            "Default: FunkSVD→elliot, VSM/ItemKNN/BPR/...→recbole."
         ),
     )
     p.add_argument(
@@ -1121,6 +1127,19 @@ def main():
 
         print("Collecting RecBole performance files …")
         recbole_rows = collect_recbole(recbole_root, processed_root, audit)
+
+    # VSM etc.: use the RecBole evaluation only, never the Elliot-native rows.
+    dropped = [r for r in elliot_rows if r["model"] in RECBOLE_EVALUATED_ELLIOT_MODELS]
+    if dropped:
+        elliot_rows = [r for r in elliot_rows if r["model"] not in RECBOLE_EVALUATED_ELLIOT_MODELS]
+        models = ", ".join(sorted({r["model"] for r in dropped}))
+        print(f"  Dropped {len(dropped)} Elliot-native row(s) for {models} "
+              f"(evaluated by RecBole instead)")
+        audit.append({
+            "level": "INFO", "source": "elliot",
+            "message": (f"Dropped {len(dropped)} Elliot-native row(s) for {models}: these models "
+                        f"are reported from RecBole *_evaluation.tsv (validation-masked Top-K)."),
+        })
     print(f"  {len(elliot_rows)} rows from Elliot")
     print(f"  {len(recbole_rows)} rows from RecBole")
 
