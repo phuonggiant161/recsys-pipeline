@@ -33,15 +33,20 @@ class ItemAttributes(AbstractLoader):
         return ns
 
     def load_attribute_file(self, attribute_file, separator='\t'):
+        # Match each attribute key to the item ID *as loaded from the
+        # interaction files* (pandas infers int64 for all-numeric columns such
+        # as H&M, str for mixed columns such as Amazon ASINs). Blindly casting
+        # numeric-looking keys to int dropped Amazon items like "4639725418"
+        # (str in interactions) and corrupted leading-zero keys ("0000042889").
+        # Keys absent from the interactions stay raw strings; they are removed
+        # by the intersection in __init__ anyway.
+        item_by_text = {str(i): i for i in self.items}
         map_ = {}
-        with open(attribute_file) as file:
+        with open(attribute_file, encoding="utf-8") as file:
             for line in file:
                 line = line.split(separator)
                 int_list = [int(i) for i in line[1:]]
                 key_str = line[0].strip()
-                try:
-                    key = int(key_str)
-                except ValueError:
-                    key = key_str
+                key = item_by_text.get(key_str, key_str)
                 map_[key] = list(set(int_list))
         return map_
