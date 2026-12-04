@@ -35,7 +35,7 @@ README = [
 
 
 def tidy(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.assign(AIU=df.AIU.astype(int), _o=df.metric.map(ORDER.index))
+    df = df.assign(AIU=df.AIU.astype(int), significant=df.significant.astype(bool), _o=df.metric.map(ORDER.index))
     return df.sort_values(["dataset", "AIU", "_o"], kind="stable")[COLS]
 
 
