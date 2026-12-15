@@ -22,7 +22,7 @@ COLS = ["dataset", "AIU", "metric", "model_a", "model_b", "mean_a", "mean_b", "n
 ORDER = ["nDCG@20", "Recall@20", "nDCG@50", "Recall@50",
          "U1", "U2-5", "U6-10", "U11-20", "U21+", "Pop1", "Pop2-5", "Pop6-10", "Pop11-20", "Pop21+"]
 README = [
-    "Paired t-test over the 5 runs A-E for all 36 pairs of the 9 models.",
+    "Paired t-test over the replicates (one per thinning seed) for all 36 pairs of the 9 models.",
     "Sheet 'Table 5.1 Overall': nDCG and Recall over all users, Amazon and H&M.",
     "Sheet 'Table 5.2 Amazon groups': nDCG@20 per user group and item popularity group, Amazon.",
     "Sheet 'Table 5.3 H&M groups': nDCG@20 per user group and item popularity group, H&M.",
@@ -30,7 +30,7 @@ README = [
     "p_holm: p-value after Holm correction over the 36 pairs of the same dataset, AIU level and metric.",
     "significant: TRUE if p_holm < 0.05.",
     "Groups shown as N/A in Tables 5.2 and 5.3 (< 0.5% of test users) are not tested.",
-    "t = inf or -inf: the difference between the two models is identical in all 5 runs, so p = 0.",
+    "t = inf or -inf: the difference between the two models is identical in all replicates, so p = 0.",
 ]
 
 

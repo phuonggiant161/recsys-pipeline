@@ -74,7 +74,8 @@ if isinstance(_proxy_cfg, dict) and _proxy_cfg.get('path') == 'selected_artifact
     if not _dataset:
         sys.exit("[selected_artifact] ERROR: 'dataset' not found in experiment config")
 
-    _meta_file = _PROJ_ROOT / "results" / "selected_artifacts" / _dataset / f"{_source_model}.json"
+    _meta_file = (_PROJ_ROOT / "results" / "runs" / f"seed{os.environ['RECSYS_SEED']}"
+                  / "selected_artifacts" / _dataset / f"{_source_model}.json")
     if not _meta_file.exists():
         sys.exit(
             f"\n[selected_artifact] ERROR: No metadata for dataset={_dataset!r} model={_source_model!r}.\n"

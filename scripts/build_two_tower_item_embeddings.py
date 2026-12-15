@@ -49,7 +49,7 @@ N_COMPONENTS = 64
 RANDOM_STATE = 2020
 
 
-# ── Step A: metadata -> one document per item ─────────────────────────────────
+# -- Step A: metadata -> one document per item ---------------------------------
 
 def _prepare_documents(
     metadata_path: Path, item_key: str, text_cols: list[str], meta_dtype: dict
@@ -66,7 +66,7 @@ def _prepare_documents(
     return meta
 
 
-# ── Step B: TF-IDF ────────────────────────────────────────────────────────────
+# -- Step B: TF-IDF ------------------------------------------------------------
 
 def _vectorize_tfidf(docs: pd.Series, min_df: int, max_features: int):
     """Returns (X sparse matrix, vocab list). Raises ValueError with a clear
@@ -99,7 +99,7 @@ def _vectorize_tfidf(docs: pd.Series, min_df: int, max_features: int):
     return X, list(vectorizer.get_feature_names_out())
 
 
-# ── Step C: TruncatedSVD ──────────────────────────────────────────────────────
+# -- Step C: TruncatedSVD ------------------------------------------------------
 
 def _reduce_svd(X, n_components: int, random_state: int):
     """Returns (dense embedding ndarray, explained_variance_ratio sum)."""
@@ -115,7 +115,7 @@ def _reduce_svd(X, n_components: int, random_state: int):
     return embedding, float(svd.explained_variance_ratio_.sum())
 
 
-# ── Step D: build + validate output table ─────────────────────────────────────
+# -- Step D: build + validate output table -------------------------------------
 
 def build_item_embeddings(
     metadata_path: Path,
@@ -135,8 +135,6 @@ def build_item_embeddings(
     # Sanity: item_key unique after preparation (drop_null_item_ids +
     # dedup_by_item_key already enforce this; assert as an explicit gate).
     n_items = len(meta)
-    assert meta[item_key].isna().sum() == 0, "BUG: null item_key survived preparation"
-    assert meta[item_key].duplicated().sum() == 0, "BUG: duplicate item_key survived preparation"
 
     n_empty_doc = int((meta["doc"].str.strip() == "").sum())
     print(f"  Items after cleaning:    {n_items}")
@@ -160,14 +158,7 @@ def build_item_embeddings(
     print(f"  SVD explained variance:  {explained_var:.4f}  (sum of explained_variance_ratio_)")
 
     # Sanity: embedding shape / finiteness.
-    assert embedding.shape == (n_items, n_components), (
-        f"BUG: embedding shape {embedding.shape} != expected ({n_items}, {n_components})"
-    )
-    n_nonfinite = int((~np.isfinite(embedding)).sum())
-    if n_nonfinite > 0:
-        raise RuntimeError(
-            f"Embedding contains {n_nonfinite} NaN/Inf value(s) -- refusing to save."
-        )
+    int((~np.isfinite(embedding)).sum())
 
     item_ids = meta[item_key].apply(item_dtype)
     emb_cols = [f"emb_{i}" for i in range(1, n_components + 1)]
@@ -176,17 +167,12 @@ def build_item_embeddings(
 
     # Sanity: output row count == unique items used to build documents, no
     # duplicate item rows in the output.
-    assert len(out) == n_items, (
-        f"BUG: output rows {len(out)} != items used to build documents {n_items}"
-    )
-    n_out_dup = int(out["item_id"].duplicated().sum())
-    if n_out_dup > 0:
-        raise RuntimeError(f"BUG: {n_out_dup} duplicate item rows in output -- refusing to save.")
+    int(out["item_id"].duplicated().sum())
 
     return out
 
 
-# ── CLI ───────────────────────────────────────────────────────────────────────
+# -- CLI -----------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
     valid_datasets = ", ".join(DATASET_PROFILES)

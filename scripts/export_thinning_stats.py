@@ -1,12 +1,16 @@
 import json
+import sys
 from pathlib import Path
 import pandas as pd
 
 ROOT = Path(r"d:\recsys-pipeline")
 OUT = ROOT / "results" / "_summary"
 rows = []
-for run in "ABCDE":
-    proc = ROOT / "kaggle_upload" / f"recsysdata_{run}" / "data" / "processed"
+sys.path.insert(0, str(ROOT))
+from src.paths import discover_runs, processed_dir
+for seed in discover_runs():
+    run = f"seed{seed}"
+    proc = processed_dir(seed)
     for d in sorted(p for p in proc.iterdir() if p.is_dir() and p.name != "item_embeddings"):
         m = json.loads((d / "metadata.json").read_text())
         tm = m["train_metrics"]
@@ -43,7 +47,7 @@ for ds, name in (("amazon", "Amazon"), ("hm", "H&M")):
     print(f"\n### {name}\n"); pass
 
 notes = {"": "Mean ± std", " (std %)": "Mean (± std as % of the mean)", " (mean)": "Mean"}
-note = ("Mean ± std over the 5 thinned data sets A-E (thinning seeds 2020-2024). keep_frac is the nominal "
+note = ("Mean ± std over the thinned data sets of all replicates (one per thinning seed). keep_frac is the nominal "
         "fraction of the train+valid pool kept. MD, AIU, AII and Item Gini are computed on the training set "
         "(denominators: all users/items of the base data set).")
 with pd.ExcelWriter(OUT / "thinning_stats_mean.xlsx", engine="openpyxl") as xw:
@@ -62,7 +66,7 @@ doc = Document()
 for name, t in tables.items():
     kind = next(k for k in (" (std %)", " (mean)", "") if name.endswith(k))
     doc.add_paragraph(f"Thinning statistics of the training data - {name.removesuffix(kind)} "
-                      f"({notes[kind].lower()} over runs A-E)").runs[0].bold = True
+                      f"({notes[kind].lower()} over the replicates)").runs[0].bold = True
     tb = doc.add_table(rows=1, cols=len(t.columns)); tb.style = "Table Grid"
     for j, c in enumerate(t.columns):
         tb.rows[0].cells[j].text = c; tb.rows[0].cells[j].paragraphs[0].runs[0].bold = True

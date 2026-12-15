@@ -9,8 +9,8 @@ def deduplicate_user_item(
     keep: str = "last",
 ) -> pd.DataFrame:
     """
-    - loại bỏ các bản ghi trùng lặp của user-item pair, chỉ giữ lại 1 bản ghi duy nhất cho mỗi cặp user-item.
-    - giữ lại bản ghi mới nhất (keep="last") dựa trên timestamp.  
+    - drop duplicate user-item pairs, keeping a single record per pair.
+    - keep the latest record (keep="last") by timestamp.
 
     """
 
@@ -29,7 +29,7 @@ def deduplicate_user_item(
         dedup_df[timestamp_col],
         errors="coerce"
     )
-#drop nếu timestamp không hợp lệ, sắp xếp theo user và timestamp, giữ lại bản ghi mới nhất của mỗi cặp user-item
+    # drop invalid timestamps, sort by user and timestamp, keep the latest record of each user-item pair
     dedup_df = (
         dedup_df.dropna(subset=[timestamp_col])
                 .sort_values(
@@ -39,7 +39,7 @@ def deduplicate_user_item(
                 )
                 .drop_duplicates(
                     subset=[user_col, item_col],
-                    keep=keep #keep="last" để giữ lại bản ghi mới nhất
+                    keep=keep  # keep="last" keeps the latest record
                 )
                 .reset_index(drop=True)
     )

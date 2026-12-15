@@ -9,4 +9,7 @@ scikit-learn
 Pillow
 matplotlib
 openpyxl
-# RecBole: install from source — see README (external/recbole)
+python-docx
+
+# Models are run from the sources in external/ (Elliot, RecBole, LibRecommender).
+# They additionally need torch (RecBole) and tensorflow (Elliot VSM, TwoTower): install the builds that match your machine.

@@ -1,5 +1,5 @@
 """
-Export the Borda-count tables (computed from the mean nDCG@20 over runs A-E)
+Export the Borda-count tables (computed from the mean nDCG@20 over the replicates)
 for the thesis: the two per-dataset tables (Amazon, H&M) that go before
 Table 5.4, the combined table (Table 5.4), and the per-group tables
 (user groups, item popularity groups) per dataset and combined.
