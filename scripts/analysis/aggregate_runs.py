@@ -5,17 +5,21 @@ For every sparsity level (dataset x thinning variant) and every metric
   * overall nDCG@20                        -> Table 5.1
   * nDCG@20 per user group  U1 .. U21+      -> Table 5.2
   * nDCG@20 per item group  Pop1 .. Pop21+  -> Table 5.3
-it computes the mean and standard deviation over the replicates per model, marks
-the best model (highest mean), and runs a paired t-test (pairs = replicates) for
-every model pair (9 models -> 36 tests per sparsity level and metric), with a
+it computes the mean and sample standard deviation over the replicates per model,
+marks the best model (highest mean), and runs a paired t-test (pairs = replicates)
+for every model pair (9 models -> 36 tests per sparsity level and metric), with a
 Holm correction over those 36 tests.  Models whose Holm-adjusted p-value
 against the best model is >= 0.05 are marked as "not significantly different
 from the best".
 
+With a single replicate only the mean and the best model are produced; the
+standard deviation and the significance tests are left empty (not available).
+Before aggregating, every (sparsity level, model) must have a result in every
+replicate; otherwise the run stops and lists what is missing.
+
 Inputs (one folder per replicate seed S)
   results/runs/seed<S>/{elliot,recbole}/    evaluation outputs
   data/processed/seed<S>/                   per-replicate data (group sizes, AIU)
-  data/reports/seed<S>/                     per-replicate sparsity reports
 
 Outputs
   results/_summary/runs/performance_summary_seed<S>.xlsx   per-replicate summary
@@ -31,9 +35,9 @@ Outputs
                                                            from the best")
 
 Usage
-  python scripts/aggregate_runs.py                              # every seed found in results/runs/
-  python scripts/aggregate_runs.py --seed 2020 2021 2022        # a subset
-  python scripts/aggregate_runs.py --skip-summaries             # reuse existing per-replicate summaries
+  python scripts/analysis/aggregate_runs.py                         # every seed found in results/runs/
+  python scripts/analysis/aggregate_runs.py --seed 2020 2021 2022   # a subset
+  python scripts/analysis/aggregate_runs.py --skip-summaries        # reuse existing per-replicate summaries
 """
 from __future__ import annotations
 
@@ -47,9 +51,9 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
-from src.paths import discover_runs, processed_dir, reports_dir, results_dir, run_name  # noqa: E402
+from src.paths import discover_runs, processed_dir, results_dir, run_name  # noqa: E402
 
 RUN_SUMMARY_DIR = PROJECT_ROOT / "results" / "_summary" / "runs"
 MEAN_SUMMARY = PROJECT_ROOT / "results" / "_summary" / "performance_summary_mean.xlsx"
@@ -60,7 +64,7 @@ CUTOFF = 20
 ALPHA = 0.05
 MARKER = "†"  # dagger: not significantly different from the best model
 # A group at a sparsity level is ignored when its share of the level's test
-# users, averaged over the runs, is below this value (random levels only).
+# users, averaged over the replicates, is below this value (random levels only).
 LOW_SUPPORT_MIN_SHARE = 0.005
 
 MODEL_ORDER = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower"]
@@ -84,11 +88,9 @@ def build_run_summaries(seeds: list[int]) -> None:
         r = run_name(seed)
         out = RUN_SUMMARY_DIR / f"performance_summary_{r}.xlsx"
         cmd = [
-            sys.executable, str(PROJECT_ROOT / "scripts" / "build_performance_summary.py"),
-            "--elliot-results-root", str(results_dir(seed) / "elliot"),
-            "--recbole-results-root", str(results_dir(seed) / "recbole"),
+            sys.executable, str(Path(__file__).with_name("build_performance_summary.py")),
+            "--results-root", str(results_dir(seed) / "recbole"),
             "--processed-root", str(processed_dir(seed)),
-            "--reports-root", str(reports_dir(seed)),
             "--output", str(out),
         ]
         print(f"[run {r}] building per-run summary ...", flush=True)
@@ -109,6 +111,28 @@ def load_runs(runs: list[str]) -> pd.DataFrame:
     long["cutoff"] = long["cutoff"].astype(int)
     long["keep_frac"] = long["keep_frac"].astype(float)
     return long
+
+
+def check_complete(raw: pd.DataFrame) -> None:
+    """Stop if a (sparsity level, model) has no result in some replicate.
+
+    A missing row, or a missing overall nDCG, means training or evaluation did not
+    finish. A group metric that is empty because the group has no test users
+    (n_test_<group> == 0) is a valid "not available" and is not reported."""
+    d = raw[(raw["cutoff"] == CUTOFF) & raw["model"].isin(MODEL_ORDER)]
+    ok = d[d["nDCG"].notna()]
+    done = set(zip(ok["experiment"], ok["model"], ok["run"]))
+    missing = [f"{e} / {m} / {r}: no overall nDCG@{CUTOFF}"
+               for e, m, r in itertools.product(d["experiment"].unique(), d["model"].unique(), RUNS)
+               if (e, m, r) not in done]
+    for _, col in USER_GROUPS + POP_GROUPS:
+        s = col.removeprefix("nDCG_")
+        bad = d[(d[f"n_test_{s}"] > 0) & d[col].isna()]
+        missing += [f"{e} / {m} / {r}: no {col}" for e, m, r in zip(bad["experiment"], bad["model"], bad["run"])]
+    if missing:
+        shown = "\n  ".join(missing[:30])
+        raise SystemExit(f"Incomplete results ({len(missing)} missing); finish training/evaluation first:\n  {shown}"
+                         + ("\n  ..." if len(missing) > 30 else ""))
 
 
 def group_share_mean(long: pd.DataFrame) -> pd.DataFrame:
@@ -284,7 +308,7 @@ def analyse(long20: pd.DataFrame, metric_col: str, group_label: str, runs: list[
         valid = means.dropna()
         best = valid.idxmax() if not valid.empty else None
 
-        pairs = list(itertools.combinations(models, 2))
+        pairs = list(itertools.combinations(models, 2)) if len(runs) > 1 else []
         tests = [paired_t(piv.loc[a].to_numpy(float), piv.loc[b].to_numpy(float)) for a, b in pairs]
         p_adj = holm([t[1] for t in tests])
         p_vs_best = {}
@@ -359,6 +383,16 @@ def make_table(summary: pd.DataFrame) -> pd.DataFrame:
     return wide
 
 
+def table_note() -> str:
+    if len(RUNS) < 2:
+        basis = "Single replicate: standard deviation and significance tests are not available."
+    else:
+        basis = (f"Mean ± std over {len(RUNS)} replicates. {MARKER}: not significantly different from the best "
+                 f"model (paired t-test, Holm-corrected over all model pairs, p >= {ALPHA}).")
+    return (f"nDCG@{CUTOFF}. {basis} Bold: best model per row. Underlined: second-best model. "
+            f"N/A: group excluded at this level (mean share of test users < {100 * LOW_SUPPORT_MIN_SHARE:g}%).")
+
+
 def write_tables_xlsx(tables: dict[str, pd.DataFrame], path: Path) -> None:
     from openpyxl.styles import Alignment, Font
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
@@ -379,13 +413,7 @@ def write_tables_xlsx(tables: dict[str, pd.DataFrame], path: Path) -> None:
                 ws.column_dimensions[col[0].column_letter].width = min(width, 24)
                 for c in col:
                     c.alignment = Alignment(horizontal="center" if c.column > 2 else "left")
-            ws.cell(row=len(wide) + 3, column=1,
-                    value=f"Mean ± std over {len(RUNS)} replicates (nDCG@{CUTOFF}). Bold: best model per row. "
-                          f"Underlined: second-best model. "
-                          f"{MARKER}: not significantly different from the best model "
-                          f"(paired t-test, Holm-corrected over all model pairs, p >= {ALPHA}). "
-                          f"N/A: group excluded at this level (mean share of test users < "
-                          f"{100 * LOW_SUPPORT_MIN_SHARE:g}%).")
+            ws.cell(row=len(wide) + 3, column=1, value=table_note())
     print(f"[tables] {path.relative_to(PROJECT_ROOT)}")
 
 
@@ -422,13 +450,7 @@ def write_tables_docx(tables: dict[str, pd.DataFrame], captions: dict[str, str],
                         run.bold = True
                     elif model == row["_second"]:
                         run.underline = True
-        doc.add_paragraph(
-            f"Mean ± standard deviation of nDCG@{CUTOFF} over {len(RUNS)} replicates. Bold: best model. "
-            f"Underlined: second-best model. "
-            f"{MARKER}: not significantly different from the best model (paired t-test with Holm "
-            f"correction over the 36 model pairs, p >= {ALPHA}). N/A: group excluded at this level "
-            f"(mean share of test users < {100 * LOW_SUPPORT_MIN_SHARE:g}%). Full p-values: results/performance/ttest_holm_pvalues.xlsx."
-        ).runs[0].italic = True
+        doc.add_paragraph(table_note()).runs[0].italic = True
         doc.add_page_break()
     doc.save(path)
     print(f"[tables] {path.relative_to(PROJECT_ROOT)}")
@@ -444,9 +466,9 @@ def main() -> None:
                     help="Reuse results/_summary/runs/performance_summary_seed<S>.xlsx instead of rebuilding them.")
     args = ap.parse_args()
 
-    seeds = args.seed or discover_runs()
-    if len(seeds) < 2:
-        raise SystemExit("At least 2 replicates are needed for mean/std and paired t-tests.")
+    seeds = list(dict.fromkeys(args.seed or discover_runs()))   # drop repeated seeds
+    if not seeds:
+        raise SystemExit("No replicates found under results/runs/; pass --seed.")
     global RUNS
     RUNS = [run_name(s) for s in seeds]
     print(f"Aggregating {len(RUNS)} replicates: {', '.join(RUNS)}")
@@ -454,6 +476,7 @@ def main() -> None:
     if not args.skip_summaries:
         build_run_summaries(seeds)
     raw = load_runs(RUNS)
+    check_complete(raw)
     support = group_share_mean(raw)
     long = exclude_low_support_conditions(raw, support)
     write_mean_summary(long, len(RUNS), raw)
@@ -485,7 +508,8 @@ def main() -> None:
     PERF_DIR.mkdir(exist_ok=True)
     pv_path = PERF_DIR / "ttest_holm_pvalues.xlsx"
     readme = pd.DataFrame({"note": [
-        f"Paired t-test (scipy.stats.ttest_rel) over the {len(RUNS)} replicates ({', '.join(RUNS)}), nDCG@{CUTOFF}.",
+        f"Paired t-test (scipy.stats.ttest_rel) over the {len(RUNS)} replicates ({', '.join(RUNS)}), nDCG@{CUTOFF}. "
+        "With fewer than 2 replicates the t-tests and standard deviations are not available (empty).",
         "One family per sparsity level (experiment) and metric: all model pairs (9 models -> 36 tests), "
         "Holm step-down correction within the family.",
         f"significant = p_holm < {ALPHA}.",
@@ -508,9 +532,9 @@ def main() -> None:
           + ", ".join(f"{k}: {len(v)} tests" for k, v in all_p.items()))
 
     captions = {
-        "Table 5.1": f"Table 5.1. nDCG@{CUTOFF} per model and sparsity level (mean ± std over {len(RUNS)} replicates)",
-        "Table 5.2": f"Table 5.2. nDCG@{CUTOFF} per user group (mean ± std over {len(RUNS)} replicates)",
-        "Table 5.3": f"Table 5.3. nDCG@{CUTOFF} per item popularity group (mean ± std over {len(RUNS)} replicates)",
+        "Table 5.1": f"Table 5.1. nDCG@{CUTOFF} per model and sparsity level",
+        "Table 5.2": f"Table 5.2. nDCG@{CUTOFF} per user group",
+        "Table 5.3": f"Table 5.3. nDCG@{CUTOFF} per item popularity group",
     }
     write_tables_xlsx(tables, PERF_DIR / "tables_5_1_to_5_3.xlsx")
     write_tables_docx(tables, captions, PERF_DIR / "tables_5_1_to_5_3.docx")

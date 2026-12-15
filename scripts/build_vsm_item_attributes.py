@@ -134,7 +134,7 @@ def build_global_item_attributes(
     n_empty = int((meta["doc"].str.strip() == "").sum())
     n_with_features = sum(1 for v in feature_map.values() if v)
 
-    print(f"  Mode:                    global (all metadata items)")
+    print("  Mode:                    global (all metadata items)")
     print(f"  Dataset:                 {item_key} ({item_dtype.__name__} IDs)")
     print(f"  Source:                  {metadata_path}")
     print(f"  Items total:             {n_total}")
@@ -188,7 +188,7 @@ def build_item_attributes(
     if not tsv_ids:
         raise FileNotFoundError(
             f"Neither train.tsv nor test.tsv found in {dataset_dir}. "
-            f"Run preprocess.py first."
+            f"Run scripts/preprocess.py first."
         )
     item_ids = sorted(tsv_ids)
     n_tsv_items = len(tsv_ids)
@@ -226,7 +226,7 @@ def build_item_attributes(
     n_empty_doc = int((meta_filtered["doc"].str.strip() == "").sum()) if not meta_filtered.empty else 0
     n_with_features = sum(1 for v in feature_map.values() if v)
 
-    print(f"  Mode:                    per-folder")
+    print("  Mode:                    per-folder")
     print(f"  Dataset dir:             {dataset_dir.name}")
     print(f"  Item key:                {item_key} ({item_dtype.__name__} IDs)")
     print(f"  Items in train+test:     {n_tsv_items}")

@@ -6,14 +6,14 @@ Reads the two p-value workbooks written by aggregate_runs.py and export_table_5_
   docs/paired_ttest_results.xlsx
 
 Usage (after export_table_5_1.py):
-  python scripts/export_significance_tests.py
+  python dev/export_significance_tests.py
 """
 from pathlib import Path
 
 import pandas as pd
 from openpyxl.utils import get_column_letter
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[1]
 PERF = ROOT / "results" / "performance"
 OUT = ROOT / "docs" / "paired_ttest_results.xlsx"
 
@@ -41,6 +41,8 @@ def tidy(df: pd.DataFrame) -> pd.DataFrame:
 
 def main() -> None:
     overall = pd.read_excel(PERF / "ttest_holm_pvalues_table_5_1.xlsx")
+    if overall.empty:
+        raise SystemExit("No t-test results: run export_table_5_1.py on at least 2 replicates first.")
     src = pd.read_excel(PERF / "ttest_holm_pvalues.xlsx", sheet_name=None)
     # In the source workbook "5.2" = user groups and "5.3" = item groups; the thesis splits by dataset.
     groups = pd.concat([src["5.2_pvalues"], src["5.3_pvalues"]])

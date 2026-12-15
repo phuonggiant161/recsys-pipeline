@@ -1,7 +1,7 @@
 import sys
-import pandas as pd, numpy as np
+import pandas as pd
 from pathlib import Path
-ROOT = Path(r"d:\recsys-pipeline"); OUT = ROOT / "results" / "performance"
+ROOT = Path(__file__).resolve().parents[1]; OUT = ROOT / "results" / "performance"
 MODELS = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower"]
 r = pd.read_excel(ROOT / "results/_summary/performance_summary_mean.xlsx", "long_all_runs")
 r = r[(r.strategy == "random") & r.cutoff.isin([20, 50]) & r.model.isin(MODELS)]
@@ -20,16 +20,15 @@ for mdl in MODELS:
             row[(ds, k, m)] = (mean.loc[(ds, lv, mdl, k), m], std.loc[(ds, lv, mdl, k), m])
         rows.append(row)
 # paired t-test + Holm (same procedure as aggregate_runs.py, nDCG@20 there)
-sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "analysis"))   # for aggregate_runs
 import itertools, aggregate_runs as ar
-from src.paths import discover_runs
-RUNS = [f"seed{x}" for x in discover_runs()]
+RUNS = sorted(r.run.unique())
 notsig, prow = {}, []
 for (ds, lv, k), sub in r.groupby(["dataset", "AIU_l", "cutoff"]):
     for m in ("nDCG", "Recall"):
         piv = sub.pivot_table(index="model", columns="run", values=m, aggfunc="first").reindex(index=MODELS, columns=RUNS)
         means = piv.mean(axis=1); best = means.idxmax()
-        pairs = list(itertools.combinations(MODELS, 2))
+        pairs = list(itertools.combinations(MODELS, 2)) if len(RUNS) > 1 else []
         tests = [ar.paired_t(piv.loc[a].to_numpy(float), piv.loc[b].to_numpy(float)) for a, b in pairs]
         padj = ar.holm([t[1] for t in tests])
         for (a, b), (t, pr, n), pa in zip(pairs, tests, padj):
@@ -48,12 +47,12 @@ for lv in LV:
 def style(rw, c):
     b, s = rank[(rw["AIU"], c)]
     return "bold" if rw[c][0] == b else "underline" if rw[c][0] == s else ""
-txt = lambda v: f"{v[0]:.4f} ± {v[1]:.4f}"
+txt = lambda v: f"{v[0]:.4f}" if pd.isna(v[1]) else f"{v[0]:.4f} ± {v[1]:.4f}"
 def cell_txt(rw, c):
     ds, k, m = c
     return txt(rw[c]) + (" †" if notsig.get((ds, rw["AIU"], k, m, rw["Algorithm"]), False) else "")
 DS = {"amazon": "Amazon", "hm": "H&M"}
-note = ("Mean ± std over the replicates (one per thinning seed) (random thinning). Bold: best algorithm at that AIU level "
+note = (f"Mean ± std over {len(RUNS)} replicate(s), one per thinning seed (random thinning; std and tests need at least 2). Bold: best algorithm at that AIU level "
         "(per column); underlined: second best. †: not significantly different from the best algorithm "
         "(paired t-test over the replicates, Holm correction over the 36 algorithm pairs, p >= 0.05). "
         "Full p-values: results/performance/ttest_holm_pvalues_table_5_1.xlsx.")
@@ -87,7 +86,7 @@ from docx.shared import Pt
 from docx.enum.section import WD_ORIENT
 doc = Document(); sec = doc.sections[0]
 sec.orientation = WD_ORIENT.LANDSCAPE; sec.page_width, sec.page_height = sec.page_height, sec.page_width
-doc.add_paragraph("Table 5.1. nDCG and Recall at different AIU sparsity levels (mean ± std over 5 runs)").runs[0].bold = True
+doc.add_paragraph(f"Table 5.1. nDCG and Recall at different AIU sparsity levels (mean ± std over {len(RUNS)} replicate(s))").runs[0].bold = True
 t = doc.add_table(rows=3, cols=10); t.style = "Table Grid"
 for i, h in enumerate(hdr):
     for j, v in enumerate(h):

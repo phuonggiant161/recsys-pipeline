@@ -1,6 +1,6 @@
-import pandas as pd, numpy as np
+import pandas as pd
 from pathlib import Path
-ROOT = Path(r"d:\recsys-pipeline"); OUT = ROOT / "results" / "performance"
+ROOT = Path(__file__).resolve().parents[1]; OUT = ROOT / "results" / "performance"
 SRC = ROOT / "results/_summary/performance_summary_mean.xlsx"
 MODELS = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower"]
 GROUPS = [("U1", "u1"), ("U2-5", "u2_5"), ("U6-10", "u6_10"), ("U11-20", "u11_20"), ("U21+", "u21plus"),
@@ -46,10 +46,10 @@ def style(rank, r, label):
     if r[label] is None: return ""
     b, s = rank[(r["AIU"], label)]
     return "bold" if r[label][0] == b else "underline" if r[label][0] == s else ""
-txt = lambda v: "N/A" if v is None else f"{v[0]:.4f} ± {v[1]:.4f}" + (" †" if v[2] else "")
+txt = lambda v: "N/A" if v is None else (f"{v[0]:.4f}" if pd.isna(v[1]) else f"{v[0]:.4f} ± {v[1]:.4f}") + (" †" if v[2] else "")
 CAP = {"amazon": "Table 5.2. nDCG@20 per user group (U1 ... U21+) and item popularity group (Pop1 ... Pop21+), Amazon",
        "hm": "Table 5.3. nDCG@20 per user group (U1 ... U21+) and item popularity group (Pop1 ... Pop21+), H&M"}
-NOTE = ("Mean ± std over the replicates (one per thinning seed) (random thinning). Bold: best algorithm at that AIU level (per column); "
+NOTE = (f"Mean ± std over {runs.run.nunique()} replicate(s), one per thinning seed (random thinning; std and tests need at least 2). Bold: best algorithm at that AIU level (per column); "
         "underlined: second best. †: not significantly different from the best algorithm (paired t-test over "
         "the replicates, Holm correction over the 36 algorithm pairs, p >= 0.05). "
         "N/A: group ignored at this level (mean share of test users < 0.5%).")
