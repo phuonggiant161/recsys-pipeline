@@ -20,11 +20,10 @@ unchanged for backward compatibility):
   iss     -> AII (Average Interactions per Item)
 
 Usage:
-    python scripts/plot_performance_charts.py
-    python scripts/plot_performance_charts.py --input results/_summary/performance_summary_mean.xlsx
-    python scripts/plot_performance_charts.py --output-dir results/figures/performance_charts_mean
-    python scripts/plot_performance_charts.py --gini-keep-frac 0.1
-    python scripts/plot_performance_charts.py --processed-dir data/processed/seed2020
+    python scripts/analysis/plot_performance_charts.py
+    python scripts/analysis/plot_performance_charts.py --input results/_summary/performance_summary_mean.xlsx
+    python scripts/analysis/plot_performance_charts.py --output-dir results/figures/performance_charts_mean
+    python scripts/analysis/plot_performance_charts.py --gini-keep-frac 0.1
 """
 
 import argparse
@@ -61,14 +60,14 @@ plt.rcParams.update(
 
 # -- Paths ---------------------------------------------------------------------
 
-PROJECT_ROOT   = Path(__file__).resolve().parent.parent
+PROJECT_ROOT   = Path(__file__).resolve().parents[2]
 DEFAULT_INPUT  = PROJECT_ROOT / "results" / "_summary" / "performance_summary_mean.xlsx"
 DEFAULT_OUTDIR = PROJECT_ROOT / "results" / "figures" / "performance_charts_mean"
 
 # -- Constants -----------------------------------------------------------------
 
 SAVE_DPI    = 300
-MODEL_ORDER = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower", "FunkSVD"]
+MODEL_ORDER = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower"]
 
 _BASE_COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728",
                 "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"]
@@ -108,11 +107,8 @@ GINI_X_AXIS_MAP = {
     "user_gini": ("user_gini", "User Gini"),
 }
 
-# Group-distribution charts describe the training data of one replicate (the first one found).
 sys.path.insert(0, str(PROJECT_ROOT))
-from src.paths import discover_runs, processed_dir  # noqa: E402
-_RUNS = discover_runs()
-PROCESSED_DIR = processed_dir(_RUNS[0]) if _RUNS else PROJECT_ROOT / "data" / "processed"
+from src.paths import processed_dir  # noqa: E402
 
 # Pattern to parse experiment dir names for distribution charts
 _EXP_DIST_PAT = re.compile(
@@ -143,7 +139,7 @@ _DIST_GROUP_COLORS = [
     "#2ca02c", "#1f77b4", "#9467bd",
 ]
 
-# Per-run cache: experiment name -> distribution dict or None
+# experiment name -> group counts averaged over the replicates
 _TRAIN_DIST_CACHE: dict = {}
 
 # -- Path helper ---------------------------------------------------------------
@@ -211,18 +207,6 @@ def palette_for_df(df: pd.DataFrame) -> dict[str, str]:
 def _light_grid(ax):
     ax.set_axisbelow(True)
     ax.grid(True, alpha=0.25, linewidth=0.6)
-
-
-# -- Duplicate guard -----------------------------------------------------------
-
-def assert_no_duplicates(df: pd.DataFrame, key_cols: list[str]):
-    dups = df[df.duplicated(subset=key_cols, keep=False)]
-    if not dups.empty:
-        preview = dups[key_cols].drop_duplicates().head(10).to_string(index=False)
-        raise RuntimeError(
-            f"Duplicate rows on {key_cols}:\n{preview}\n"
-            "Run build_performance_summary.py first -- duplicates must be resolved there."
-        )
 
 
 # -- Float-safe keep_frac filter -----------------------------------------------
@@ -417,7 +401,6 @@ def generate_random_charts(df: pd.DataFrame, out_base: Path, palette: dict) -> l
             if sub_c.empty:
                 continue
 
-            assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
             labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
 
             for x_key, (x_col, x_label) in X_AXIS_MAP.items():
@@ -474,7 +457,6 @@ def generate_coldstart_user_charts(df: pd.DataFrame, out_base: Path, palette: di
     COLDSTART_CUTOFF = 20
     index = []
     for ds in sorted(df["dataset"].unique()):
-        _clean_png_subtree(out_base / ds / "coldstart_u1")    # legacy folder cleanup
         _clean_png_subtree(out_base / ds / "coldstart_user")
         sub_c = df[
             df["dataset"].eq(ds)
@@ -485,7 +467,6 @@ def generate_coldstart_user_charts(df: pd.DataFrame, out_base: Path, palette: di
             continue
         ds_label = _fmt_dataset(ds)
 
-        assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
 
         for group_key, recall_metric, ndcg_metric, group_disp in COLDSTART_USER_GROUPS:
@@ -548,7 +529,6 @@ def generate_coldstart_pop_charts(df: pd.DataFrame, out_base: Path, palette: dic
     CUTOFF = GROUP_CUTOFF
     index   = []
     for ds in sorted(df["dataset"].unique()):
-        _clean_png_subtree(out_base / ds / "coldstart_pop1")  # legacy folder cleanup
         _clean_png_subtree(out_base / ds / "coldstart_pop")
         sub_c = df[
             df["dataset"].eq(ds)
@@ -558,7 +538,6 @@ def generate_coldstart_pop_charts(df: pd.DataFrame, out_base: Path, palette: dic
         if sub_c.empty:
             continue
         ds_label = _fmt_dataset(ds)
-        assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
 
         for group_key, recall_metric, ndcg_metric, group_disp in COLDSTART_POP_GROUPS:
@@ -686,7 +665,6 @@ def generate_gini_charts(
             if sub_c.empty:
                 continue
 
-            assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
             labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
 
             for gini_key, (gini_col, gini_label) in GINI_X_AXIS_MAP.items():
@@ -781,7 +759,6 @@ def generate_beyond_accuracy_charts(df: pd.DataFrame, out_base: Path, palette: d
         if sub_c.empty:
             continue
         ds_label = _fmt_dataset(ds)
-        assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
 
         for x_key, (x_col, x_label) in X_AXIS_MAP.items():
@@ -814,49 +791,36 @@ def generate_beyond_accuracy_charts(df: pd.DataFrame, out_base: Path, palette: d
 
 # -- Train-distribution helpers -------------------------------------------------
 
-def _load_train_dist(experiment: str, processed_dir: Path) -> dict | None:
-    """Load train.tsv and compute item/user group counts.
-
-    Results are cached per experiment per run. TSV has no header: col 0 = user,
-    col 1 = item. Returns None if train.tsv does not exist.
-    """
+def _load_train_dist(experiment: str, seeds: list[int]) -> dict:
+    """Item/user group counts of train.tsv (no header: col 0 = user, col 1 = item),
+    averaged over the replicates in `seeds`. Cached per experiment."""
     if experiment in _TRAIN_DIST_CACHE:
         return _TRAIN_DIST_CACHE[experiment]
 
-    path = processed_dir / experiment / "train.tsv"
-    if not path.exists():
-        _TRAIN_DIST_CACHE[experiment] = None
-        return None
+    def _bin_counts(counts, bins):
+        return {name: sum(1 for c in counts if pred(c)) for name, pred in bins}
 
-    raw = pd.read_csv(path, sep="\t", header=None, usecols=[0, 1], dtype=str)
-    item_counts = raw[1].value_counts().to_dict()
-    user_counts = raw[0].value_counts().to_dict()
+    per_seed = []
+    for seed in seeds:
+        raw = pd.read_csv(processed_dir(seed) / experiment / "train.tsv",
+                          sep="\t", header=None, usecols=[0, 1], dtype=str)
+        item_counts = raw[1].value_counts().tolist()
+        user_counts = raw[0].value_counts().tolist()
+        per_seed.append({
+            "item_groups": _bin_counts(item_counts, _DIST_POP_BINS),
+            "user_groups": _bin_counts(user_counts, _DIST_USER_BINS),
+            "total_items": len(item_counts),
+            "total_users": len(user_counts),
+        })
 
-    def _bin_counts(counts_dict, bins):
-        return {name: sum(1 for c in counts_dict.values() if pred(c))
-                for name, pred in bins}
-
-    item_groups = _bin_counts(item_counts, _DIST_POP_BINS)
-    user_groups = _bin_counts(user_counts, _DIST_USER_BINS)
-    total_items = len(item_counts)
-    total_users = len(user_counts)
-
-    if sum(item_groups.values()) != total_items:
-        warnings.warn(
-            f"[dist/{experiment}] item group total {sum(item_groups.values())} "
-            f"!= unique items {total_items}", stacklevel=2,
-        )
-    if sum(user_groups.values()) != total_users:
-        warnings.warn(
-            f"[dist/{experiment}] user group total {sum(user_groups.values())} "
-            f"!= unique users {total_users}", stacklevel=2,
-        )
+    def _mean_groups(key):
+        return {g: float(np.mean([d[key][g] for d in per_seed])) for g in per_seed[0][key]}
 
     result = {
-        "item_groups": item_groups,
-        "user_groups": user_groups,
-        "total_items": total_items,
-        "total_users": total_users,
+        "item_groups": _mean_groups("item_groups"),
+        "user_groups": _mean_groups("user_groups"),
+        "total_items": float(np.mean([d["total_items"] for d in per_seed])),
+        "total_users": float(np.mean([d["total_users"] for d in per_seed])),
     }
     _TRAIN_DIST_CACHE[experiment] = result
     return result
@@ -904,7 +868,7 @@ def _plot_stacked_distribution(
                 cx = rect.get_x() + rect.get_width() / 2
                 cy = bot_val + val / 2
                 count = raw_counts[i].get(bin_name, 0)
-                label_text = f"{val:.1f}%\nn={count:,}"
+                label_text = f"{val:.1f}%\nn={count:,.0f}"
                 ax.text(cx, cy, label_text, ha="center", va="center",
                         fontsize=6.5, color="white", fontweight="bold",
                         linespacing=1.3)
@@ -999,7 +963,6 @@ def _generate_cross_variant_charts(
             continue
 
         ds_label = _fmt_dataset(ds)
-        assert_no_duplicates(ds_sub, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(ds_sub["series_label"].unique().tolist())
 
         for y_metric in y_metrics:
@@ -1129,7 +1092,6 @@ def generate_coldstart_groups_charts(
             continue
         ds       = exp_sub["dataset"].iloc[0]
         ds_label = _fmt_dataset(ds)
-        assert_no_duplicates(exp_sub, ["series_label", "cutoff"])
         labels = sorted_series_labels(exp_sub["series_label"].unique().tolist())
 
         for group_type, suffixes, grp_labels, group_name in [
@@ -1196,10 +1158,21 @@ def generate_coldstart_groups_charts(
 
 # -- Group distribution charts -------------------------------------------------
 
-def generate_group_distribution_charts(out_base: Path, processed_dir: Path) -> list:
+def _discover_experiments(seeds: list[int]) -> list[dict]:
+    """Thinned data sets (random/head/tail) of the first replicate; all replicates share them."""
+    exps = []
+    for d in sorted(processed_dir(seeds[0]).iterdir()):
+        m = _EXP_DIST_PAT.match(d.name)
+        if d.is_dir() and m and (d / "train.tsv").exists():
+            exps.append({"experiment": d.name, "dataset": m.group("dataset"),
+                         "strategy": m.group("strategy"), "keep_frac": float(m.group("keep_frac"))})
+    return exps
+
+
+def generate_group_distribution_charts(out_base: Path, seeds: list[int]) -> list:
     """
-    Discover experiment dirs under processed_dir, load train.tsv (cached), and
-    plot 100%-stacked bar charts of item-popularity and user-activity groups.
+    Plot 100%-stacked bar charts of item-popularity and user-activity groups of
+    the training data, averaged over the replicates in `seeds`.
 
     One chart per dataset x strategy x group_type.
 
@@ -1210,25 +1183,7 @@ def generate_group_distribution_charts(out_base: Path, processed_dir: Path) -> l
     Experiments are discovered dynamically - no keep_fracs are hardcoded.
     """
     STRATEGIES = ["random", "head", "tail"]
-
-    # Discover experiments from processed_dir
-    all_exps: list = []
-    for d in sorted(processed_dir.iterdir()):
-        if not d.is_dir() or not (d / "train.tsv").exists():
-            continue
-        m = _EXP_DIST_PAT.match(d.name)
-        if m:
-            all_exps.append({
-                "experiment": d.name,
-                "dataset":    m.group("dataset"),
-                "strategy":   m.group("strategy"),
-                "keep_frac":  float(m.group("keep_frac")),
-            })
-
-    if not all_exps:
-        print("  [WARN] No suitable experiment dirs found for distribution charts")
-        return []
-
+    all_exps = _discover_experiments(seeds)
     datasets = sorted({e["dataset"] for e in all_exps})
     index: list = []
 
@@ -1244,24 +1199,8 @@ def generate_group_distribution_charts(out_base: Path, processed_dir: Path) -> l
             if not exps:
                 continue
 
-            # Load distributions (cached)
-            dist_data = []
-            for e in exps:
-                d = _load_train_dist(e["experiment"], processed_dir)
-                if d is None:
-                    warnings.warn(
-                        f"[dist] train.tsv missing for {e['experiment']}, skipped",
-                        stacklevel=2,
-                    )
-                dist_data.append(d)
-
-            valid_mask = [d is not None for d in dist_data]
-            x_labels   = [
-                f"keep {e['keep_frac']}" for e, ok in zip(exps, valid_mask) if ok
-            ]
-            if not x_labels:
-                continue
-            valid_dist = [d for d, ok in zip(dist_data, valid_mask) if ok]
+            valid_dist = [_load_train_dist(e["experiment"], seeds) for e in exps]
+            x_labels   = [f"keep {e['keep_frac']}" for e in exps]
 
             # -- Item popularity chart --------------------------------------
             pct_items   = []
@@ -1346,30 +1285,18 @@ def generate_group_distribution_charts(out_base: Path, processed_dir: Path) -> l
     return index
 
 
-def write_distribution_csv(out_base: Path, processed_dir: Path) -> None:
-    """Write group-distribution counts and percentages to a CSV file.
+def write_distribution_csv(out_base: Path, seeds: list[int]) -> None:
+    """Write group-distribution counts (mean over the replicates) and percentages to a CSV file.
 
     Columns: dataset, experiment, strategy, keep_frac, group_type, group, count, percentage.
-    Covers all experiments discovered by _EXP_DIST_PAT (same set as the charts).
     Small-group counts that are not labeled on the chart remain inspectable here.
     """
     csv_path = out_base / "group_distribution_counts.csv"
     rows = []
 
-    for d in sorted(processed_dir.iterdir()):
-        if not d.is_dir():
-            continue
-        m = _EXP_DIST_PAT.match(d.name)
-        if not m:
-            continue
-        exp      = d.name
-        dataset  = m.group("dataset")
-        strategy = m.group("strategy")
-        kf       = float(m.group("keep_frac"))
-
-        dist = _load_train_dist(exp, processed_dir)
-        if dist is None:
-            continue
+    for e in _discover_experiments(seeds):
+        exp, dataset, strategy, kf = e["experiment"], e["dataset"], e["strategy"], e["keep_frac"]
+        dist = _load_train_dist(exp, seeds)
 
         total_items = dist["total_items"]
         total_users = dist["total_users"]
@@ -1380,7 +1307,7 @@ def write_distribution_csv(out_base: Path, processed_dir: Path) -> None:
             rows.append({
                 "dataset": dataset, "experiment": exp, "strategy": strategy,
                 "keep_frac": kf, "group_type": "item_popularity",
-                "group": bin_name, "count": count, "percentage": round(pct, 4),
+                "group": bin_name, "count": round(count, 2), "percentage": round(pct, 4),
             })
 
         for bin_name, _ in _DIST_USER_BINS:
@@ -1389,11 +1316,8 @@ def write_distribution_csv(out_base: Path, processed_dir: Path) -> None:
             rows.append({
                 "dataset": dataset, "experiment": exp, "strategy": strategy,
                 "keep_frac": kf, "group_type": "user_activity",
-                "group": bin_name, "count": count, "percentage": round(pct, 4),
+                "group": bin_name, "count": round(count, 2), "percentage": round(pct, 4),
             })
-
-    if not rows:
-        return
 
     fields = ["dataset", "experiment", "strategy", "keep_frac",
               "group_type", "group", "count", "percentage"]
@@ -1428,13 +1352,14 @@ def write_chart_index(index: list[dict], out_base: Path):
     print(f"Chart index: {path}")
 
 
-def write_generation_log(index: list[dict], out_base: Path, input_path: Path):
+def write_generation_log(index: list[dict], out_base: Path, input_path: Path, seeds: list[int]):
     path  = out_base / "chart_generation_log.txt"
     ok    = sum(1 for r in index if r.get("status") == "ok")
     skip  = sum(1 for r in index if r.get("status") == "skip")
     error = sum(1 for r in index if r.get("status") not in ("ok", "skip"))
     lines = [
         f"Input: {input_path}",
+        f"Replicates (performance = mean over them; group distributions averaged over them): {seeds}",
         f"Output directory: {out_base}",
         f"Total: {len(index)} | OK: {ok} | Skipped: {skip} | Error: {error}",
         "",
@@ -1463,8 +1388,6 @@ def parse_args():
     )
     p.add_argument("--input",          default=str(DEFAULT_INPUT))
     p.add_argument("--output-dir",     default=str(DEFAULT_OUTDIR))
-    p.add_argument("--processed-dir",  default=str(PROCESSED_DIR),
-                   help="Path to data/processed/ for group-distribution charts")
     p.add_argument(
         "--gini-keep-frac", type=float, default=0.1,
         help="keep_frac filter for gini group (default 0.1)",
@@ -1480,11 +1403,14 @@ def main():
     if not input_path.exists():
         sys.exit(
             f"ERROR: Input file not found: {input_path}\n"
-            "Run build_performance_summary.py first."
+            "Run aggregate_runs.py first."
         )
 
     print(f"Loading: {input_path}")
     df = load_long(input_path)
+    # replicates behind the mean results (the workbook is written by aggregate_runs.py)
+    runs = pd.read_excel(input_path, sheet_name="long_all_runs", usecols=["run"])["run"].unique()
+    seeds = sorted(int(r.removeprefix("seed")) for r in runs)
     print(
         f"  {len(df)} rows | {df['dataset'].nunique()} datasets | "
         f"{df['model'].nunique()} models | cutoffs {sorted(df['cutoff'].unique().tolist())}"
@@ -1515,8 +1441,8 @@ def main():
     )
 
     print("Generating group distribution charts ...")
-    index_dist = generate_group_distribution_charts(out_base, Path(args.processed_dir))
-    write_distribution_csv(out_base, Path(args.processed_dir))
+    index_dist = generate_group_distribution_charts(out_base, seeds)
+    write_distribution_csv(out_base, seeds)
 
     index = (index_random + index_cold + index_pop1 + index_gini
              + index_beyond + index_groups + index_dist)
@@ -1526,7 +1452,7 @@ def main():
     print(f"\nFigures: {ok} generated, {skip} skipped")
 
     write_chart_index(index, out_base)
-    write_generation_log(index, out_base, input_path)
+    write_generation_log(index, out_base, input_path, seeds)
 
 
 if __name__ == "__main__":

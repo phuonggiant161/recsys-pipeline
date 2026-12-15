@@ -7,14 +7,14 @@ Values are rounded to 1 decimal; bold = best, underlined = second best per colum
 
 Input : results/borda_count_mean/overall/{02_borda_by_dataset,03_final_borda}.xlsx
         results/borda_count_mean/{coldstart_user,longtail_item}/{02_borda_by_dataset,03_final_borda}.xlsx
-        (python scripts/compute_borda_count.py -- default input/output root)
+        (python scripts/analysis/compute_borda_count.py -- default input/output root)
 Output: results/performance/borda_tables.xlsx and results/performance/borda_tables.docx
 """
 from pathlib import Path
 
 import pandas as pd
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BORDA = PROJECT_ROOT / "results" / "borda_count_mean"
 SRC = BORDA / "overall"
 OUT = PROJECT_ROOT / "results" / "performance"

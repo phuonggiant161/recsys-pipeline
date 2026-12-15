@@ -1,8 +1,11 @@
 import argparse
+import sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.paths import PROCESSED_ROOT, REPORTS_ROOT  # noqa: E402
 from src.config import get_dataset_config
 from src.io_utils import load_dataframe
 from src.kcore import make_k_core
@@ -78,7 +81,7 @@ def parse_args():
     p.add_argument("--dataset", default=None, choices=sorted(PRESETS),
                    help=f"Dataset name; selects its PRESETS entry (default: {DATASET_NAME})")
     p.add_argument("--k", type=int, default=None,
-                   help="Set both --k-user and --k-item to the same value (backward compat)")
+                   help="Shorthand for --k-user and --k-item set to the same value")
     p.add_argument("--k-user", type=int, default=None, dest="k_user",
                    help="Min interactions per user for k-core (default: from preset)")
     p.add_argument("--k-item", type=int, default=None, dest="k_item",
@@ -277,8 +280,8 @@ def main():
         k_user = args.k_user if args.k_user is not None else preset["k_user"]
         k_item = args.k_item if args.k_item is not None else preset["k_item"]
 
-    processed_root = Path("data/processed")
-    reports_root   = Path("data/reports")
+    processed_root = PROCESSED_ROOT
+    reports_root   = REPORTS_ROOT
 
     print(f"Dataset={dataset_name} k_user={k_user} k_item={k_item} seeds={args.seed}")
     print(f"  keep_fracs={preset['keep_fracs']} head={preset['head_keep_fracs']} tail={preset['tail_keep_fracs']}")

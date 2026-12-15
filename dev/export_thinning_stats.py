@@ -3,14 +3,15 @@ import sys
 from pathlib import Path
 import pandas as pd
 
-ROOT = Path(r"d:\recsys-pipeline")
+ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "results" / "_summary"
 rows = []
 sys.path.insert(0, str(ROOT))
-from src.paths import discover_runs, processed_dir
-for seed in discover_runs():
-    run = f"seed{seed}"
-    proc = processed_dir(seed)
+from src.paths import processed_dir
+# replicates behind the aggregated results
+runs = pd.read_excel(OUT / "performance_summary_mean.xlsx", "long_all_runs", usecols=["run"]).run.unique()
+for run in runs:
+    proc = processed_dir(int(run.removeprefix("seed")))
     for d in sorted(p for p in proc.iterdir() if p.is_dir() and p.name != "item_embeddings"):
         m = json.loads((d / "metadata.json").read_text())
         tm = m["train_metrics"]
@@ -35,16 +36,15 @@ for ds, name in (("amazon", "Amazon"), ("hm", "H&M")):
     idx = sorted([i for i in mean.index if i[0] == ds], key=lambda i: (order[i[1]], -i[2]))
     t = pd.DataFrame({"thinning": [i[1] for i in idx], "keep_frac": [f"{i[2]:g}" for i in idx]})
     for c in cols:
-        t[head[c]] = [f"{fmt[c].format(mean.loc[i, c])} ± {sfmt[c].format(std.loc[i, c])}" for i in idx]
+        t[head[c]] = [fmt[c].format(mean.loc[i, c]) + ("" if pd.isna(std.loc[i, c]) else f" ± {sfmt[c].format(std.loc[i, c])}") for i in idx]
     tables[name] = t
     cv = t[["thinning", "keep_frac"]].copy()
     mo = t[["thinning", "keep_frac"]].copy()
     for c in cols:
-        cv[head[c]] = [f"{fmt[c].format(mean.loc[i, c])} (± {100 * std.loc[i, c] / mean.loc[i, c]:.3f}%)" for i in idx]
+        cv[head[c]] = [fmt[c].format(mean.loc[i, c]) + ("" if pd.isna(std.loc[i, c]) else f" (± {100 * std.loc[i, c] / mean.loc[i, c]:.3f}%)") for i in idx]
         mo[head[c]] = [fmt[c].format(mean.loc[i, c]) for i in idx]
     tables[f"{name} (std %)"] = cv
     tables[f"{name} (mean)"] = mo
-    print(f"\n### {name}\n"); pass
 
 notes = {"": "Mean ± std", " (std %)": "Mean (± std as % of the mean)", " (mean)": "Mean"}
 note = ("Mean ± std over the thinned data sets of all replicates (one per thinning seed). keep_frac is the nominal "

@@ -280,7 +280,7 @@ def main() -> None:
     ensure_results_dirs()
 
     if not PROCESSED_DIR.exists():
-        print(f"[ERROR] Directory not found: {PROCESSED_DIR} (run preprocess.py --seed {SEED} first)")
+        print(f"[ERROR] Directory not found: {PROCESSED_DIR} (run scripts/preprocess.py --seed {SEED} first)")
         return
 
     folders = sorted(p for p in PROCESSED_DIR.iterdir() if p.is_dir())
