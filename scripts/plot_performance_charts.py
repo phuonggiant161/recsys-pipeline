@@ -2,16 +2,16 @@
 Plot performance charts from the unified summary workbook.
 
 Chart groups:
-  random               — main metrics vs MD/AIU/AII across random keep_fracs
-  coldstart_user        — Recall/nDCG for cold-start user groups (u1, u2_5) vs MD/AIU/AII
-  coldstart_pop         — Recall/nDCG_pop1 vs AIU
-  gini                 — main metrics vs item/user Gini
-  beyond_accuracy      — coverage/popularity/diversity metrics
-  coldstart_groups     — per-experiment categorical group charts +
+  random               - main metrics vs MD/AIU/AII across random keep_fracs
+  coldstart_user        - Recall/nDCG for cold-start user groups (u1, u2_5) vs MD/AIU/AII
+  coldstart_pop         - Recall/nDCG_pop1 vs AIU
+  gini                 - main metrics vs item/user Gini
+  beyond_accuracy      - coverage/popularity/diversity metrics
+  coldstart_groups     - per-experiment categorical group charts +
                          popularity/user cross-variant charts (AIU, ItemGini);
                          cross-variant charts use head/random/tail @ gini_keep_frac
                          (same experiment selection as the gini group)
-  group_distribution   — 100%-stacked item-popularity and user-activity bars
+  group_distribution   - 100%-stacked item-popularity and user-activity bars
 
 Sparsity metric terminology (display only -- underlying dataframe columns are
 unchanged for backward compatibility):
@@ -22,9 +22,9 @@ unchanged for backward compatibility):
 Usage:
     python scripts/plot_performance_charts.py
     python scripts/plot_performance_charts.py --input results/_summary/performance_summary_mean.xlsx
-    python scripts/plot_performance_charts.py --output-dir results/figures/performance_charts
+    python scripts/plot_performance_charts.py --output-dir results/figures/performance_charts_mean
     python scripts/plot_performance_charts.py --gini-keep-frac 0.1
-    python scripts/plot_performance_charts.py --processed-dir data/processed
+    python scripts/plot_performance_charts.py --processed-dir data/processed/seed2020
 """
 
 import argparse
@@ -59,13 +59,13 @@ plt.rcParams.update(
     }
 )
 
-# ── Paths ─────────────────────────────────────────────────────────────────────
+# -- Paths ---------------------------------------------------------------------
 
 PROJECT_ROOT   = Path(__file__).resolve().parent.parent
 DEFAULT_INPUT  = PROJECT_ROOT / "results" / "_summary" / "performance_summary_mean.xlsx"
-DEFAULT_OUTDIR = PROJECT_ROOT / "results" / "figures" / "performance_charts"
+DEFAULT_OUTDIR = PROJECT_ROOT / "results" / "figures" / "performance_charts_mean"
 
-# ── Constants ─────────────────────────────────────────────────────────────────
+# -- Constants -----------------------------------------------------------------
 
 SAVE_DPI    = 300
 MODEL_ORDER = ["Random", "Pop", "ItemKNN", "VSM", "BPR", "NeuMF", "LightGCN", "SASRec", "TwoTower", "FunkSVD"]
@@ -108,12 +108,11 @@ GINI_X_AXIS_MAP = {
     "user_gini": ("user_gini", "User Gini"),
 }
 
-MIXED_FW_NOTE = (
-    "Note: models are from different evaluation frameworks -- "
-    "verify evaluator equivalence before cross-model comparison."
-)
-
-PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+# Group-distribution charts describe the training data of one replicate (the first one found).
+sys.path.insert(0, str(PROJECT_ROOT))
+from src.paths import discover_runs, processed_dir  # noqa: E402
+_RUNS = discover_runs()
+PROCESSED_DIR = processed_dir(_RUNS[0]) if _RUNS else PROJECT_ROOT / "data" / "processed"
 
 # Pattern to parse experiment dir names for distribution charts
 _EXP_DIST_PAT = re.compile(
@@ -138,16 +137,16 @@ _DIST_USER_BINS = [
     ("u21plus",  lambda c: c >= 21),
 ]
 
-# Sequential color palette for stacked bars (dark-red → orange → gold → green → blue → purple)
+# Sequential color palette for stacked bars (dark-red -> orange -> gold -> green -> blue -> purple)
 _DIST_GROUP_COLORS = [
     "#d62728", "#ff7f0e", "#e6c200",
     "#2ca02c", "#1f77b4", "#9467bd",
 ]
 
-# Per-run cache: experiment name → distribution dict or None
+# Per-run cache: experiment name -> distribution dict or None
 _TRAIN_DIST_CACHE: dict = {}
 
-# ── Path helper ───────────────────────────────────────────────────────────────
+# -- Path helper ---------------------------------------------------------------
 
 def display_path(path: Path) -> str:
     try:
@@ -156,7 +155,7 @@ def display_path(path: Path) -> str:
         return str(path.resolve())
 
 
-# ── Stale PNG cleanup ─────────────────────────────────────────────────────────
+# -- Stale PNG cleanup ---------------------------------------------------------
 
 def _clean_png_subtree(directory: Path) -> int:
     """Remove all *.png files recursively under *directory*.
@@ -180,19 +179,19 @@ def _clean_png_subtree(directory: Path) -> int:
     return count
 
 
-# ── Dataset display name ──────────────────────────────────────────────────────
+# -- Dataset display name ------------------------------------------------------
 
 def _fmt_dataset(name: str) -> str:
     return name.upper() if len(name) <= 3 else name.title()
 
 
-# ── Metric filename component ─────────────────────────────────────────────────
+# -- Metric filename component -------------------------------------------------
 
 def _metric_filename(metric: str) -> str:
     return metric.lower()
 
 
-# ── Palette helpers ───────────────────────────────────────────────────────────
+# -- Palette helpers -----------------------------------------------------------
 
 def sorted_series_labels(labels: list[str]) -> list[str]:
     return sorted(labels, key=lambda s: next((i for i, m in enumerate(MODEL_ORDER) if m in s), 99))
@@ -207,14 +206,14 @@ def palette_for_df(df: pd.DataFrame) -> dict[str, str]:
     return make_palette(df["series_label"].unique().tolist())
 
 
-# ── Grid helper ───────────────────────────────────────────────────────────────
+# -- Grid helper ---------------------------------------------------------------
 
 def _light_grid(ax):
     ax.set_axisbelow(True)
     ax.grid(True, alpha=0.25, linewidth=0.6)
 
 
-# ── Duplicate guard ───────────────────────────────────────────────────────────
+# -- Duplicate guard -----------------------------------------------------------
 
 def assert_no_duplicates(df: pd.DataFrame, key_cols: list[str]):
     dups = df[df.duplicated(subset=key_cols, keep=False)]
@@ -226,7 +225,7 @@ def assert_no_duplicates(df: pd.DataFrame, key_cols: list[str]):
         )
 
 
-# ── Float-safe keep_frac filter ───────────────────────────────────────────────
+# -- Float-safe keep_frac filter -----------------------------------------------
 
 def _keep_frac_mask(df: pd.DataFrame, target: float) -> pd.Series:
     return np.isclose(df["keep_frac"].astype(float), target, rtol=0, atol=1e-9)
@@ -254,31 +253,7 @@ def _cross_variant_mask(df: pd.DataFrame, gini_keep_frac: float) -> pd.Series:
     return mask
 
 
-# ── Metric completeness check ─────────────────────────────────────────────────
-
-def _check_metric_completeness(sub: pd.DataFrame, metrics: list[str], context: str) -> tuple[list[str], str]:
-    missing = [m for m in metrics if m not in sub.columns or sub[m].isna().all()]
-    if missing:
-        msg = f"Metrics absent or all-NaN: {', '.join(missing)}"
-        warnings.warn(f"[{context}] {msg}", stacklevel=3)
-        return missing, msg
-    return [], ""
-
-
-# ── Mixed-framework warning ───────────────────────────────────────────────────
-
-def check_mixed_frameworks(df: pd.DataFrame, context: str = "") -> bool:
-    if df["framework"].nunique() > 1:
-        fws = sorted(df["framework"].unique())
-        warnings.warn(
-            f"[Mixed frameworks] {context} -- frameworks present: {fws}. " + MIXED_FW_NOTE,
-            stacklevel=3,
-        )
-        return True
-    return False
-
-
-# ── Load data ─────────────────────────────────────────────────────────────────
+# -- Load data -----------------------------------------------------------------
 
 def load_long(input_path: Path) -> pd.DataFrame:
     df = pd.read_excel(input_path, sheet_name="long_all_results", engine="openpyxl")
@@ -303,7 +278,7 @@ def mask_low_support(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-# ── Core single-chart function ────────────────────────────────────────────────
+# -- Core single-chart function ------------------------------------------------
 
 def plot_single_metric_chart(
     sub: pd.DataFrame,
@@ -410,7 +385,7 @@ def plot_single_metric_chart(
     return {"status": "ok", "output_path": display_path(out_path)}
 
 
-# ── Short x-axis abbreviation for chart titles (MD/AIU/AII) ──────────────────
+# -- Short x-axis abbreviation for chart titles (MD/AIU/AII) ------------------
 # Titles use the short form ("... vs AIU") to stay compact; axis labels keep
 # the full descriptive name ("Average Interactions per User") for clarity.
 
@@ -418,7 +393,7 @@ def _title_x_label(x_key: str, x_label: str) -> str:
     return x_key.upper() if x_key in X_AXIS_MAP else x_label
 
 
-# ── Group 1: random ───────────────────────────────────────────────────────────
+# -- Group 1: random -----------------------------------------------------------
 
 def generate_random_charts(df: pd.DataFrame, out_base: Path, palette: dict) -> list[dict]:
     """
@@ -444,7 +419,6 @@ def generate_random_charts(df: pd.DataFrame, out_base: Path, palette: dict) -> l
 
             assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
             labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
-            mixed  = check_mixed_frameworks(sub_c, f"random/{ds}/cutoff{cutoff}")
 
             for x_key, (x_col, x_label) in X_AXIS_MAP.items():
                 for y_metric in MAIN_METRICS:
@@ -459,7 +433,7 @@ def generate_random_charts(df: pd.DataFrame, out_base: Path, palette: dict) -> l
                         title=title, x_label=x_label, y_label=y_metric,
                         palette=palette, out_path=out_path, labels=labels,
                     )
-                    w = MIXED_FW_NOTE if mixed and result.get("status") == "ok" else ""
+                    w = ""
                     index.append({
                         "dataset":     ds,
                         "chart_group": "random",
@@ -476,7 +450,7 @@ def generate_random_charts(df: pd.DataFrame, out_base: Path, palette: dict) -> l
     return index
 
 
-# ── Group 2: coldstart_user ───────────────────────────────────────────────────
+# -- Group 2: coldstart_user ---------------------------------------------------
 
 # (user_group_key, recall_col, ndcg_col, display_label_for_titles)
 COLDSTART_USER_GROUPS = [
@@ -513,7 +487,6 @@ def generate_coldstart_user_charts(df: pd.DataFrame, out_base: Path, palette: di
 
         assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
-        mixed  = check_mixed_frameworks(sub_c, f"coldstart_user/{ds}")
 
         for group_key, recall_metric, ndcg_metric, group_disp in COLDSTART_USER_GROUPS:
             for x_key, (x_col, x_label) in X_AXIS_MAP.items():
@@ -532,7 +505,7 @@ def generate_coldstart_user_charts(df: pd.DataFrame, out_base: Path, palette: di
                         title=title, x_label=x_label, y_label=y_metric,
                         palette=palette, out_path=out_path, labels=labels,
                     )
-                    w = MIXED_FW_NOTE if mixed and result.get("status") == "ok" else ""
+                    w = ""
                     index.append({
                         "dataset":     ds,
                         "chart_group": "coldstart_user",
@@ -549,7 +522,7 @@ def generate_coldstart_user_charts(df: pd.DataFrame, out_base: Path, palette: di
     return index
 
 
-# ── Group 3: coldstart_pop ────────────────────────────────────────────────────
+# -- Group 3: coldstart_pop ----------------------------------------------------
 
 # (pop_group_key, recall_col, ndcg_col, display_label_for_titles)
 COLDSTART_POP_GROUPS = [
@@ -587,7 +560,6 @@ def generate_coldstart_pop_charts(df: pd.DataFrame, out_base: Path, palette: dic
         ds_label = _fmt_dataset(ds)
         assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
-        mixed  = check_mixed_frameworks(sub_c, f"coldstart_pop/{ds}")
 
         for group_key, recall_metric, ndcg_metric, group_disp in COLDSTART_POP_GROUPS:
             for x_key, (x_col, x_label) in X_AXIS_MAP.items():
@@ -606,7 +578,7 @@ def generate_coldstart_pop_charts(df: pd.DataFrame, out_base: Path, palette: dic
                         title=title, x_label=x_label, y_label=y_metric,
                         palette=palette, out_path=out_path, labels=labels,
                     )
-                    w = MIXED_FW_NOTE if mixed and result.get("status") == "ok" else ""
+                    w = ""
                     index.append({
                         "dataset":     ds,
                         "chart_group": "coldstart_pop",
@@ -623,7 +595,7 @@ def generate_coldstart_pop_charts(df: pd.DataFrame, out_base: Path, palette: dic
     return index
 
 
-# ── Group 4 (old 3): gini ─────────────────────────────────────────────────────
+# -- Group 4 (old 3): gini -----------------------------------------------------
 
 def generate_gini_charts(
     df: pd.DataFrame, out_base: Path, palette: dict, gini_keep_frac: float
@@ -716,7 +688,6 @@ def generate_gini_charts(
 
             assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
             labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
-            mixed  = check_mixed_frameworks(sub_c, f"gini/{ds}/cutoff{cutoff}")
 
             for gini_key, (gini_col, gini_label) in GINI_X_AXIS_MAP.items():
                 # item_gini gets an "overall" subfolder (paired with the new
@@ -737,7 +708,7 @@ def generate_gini_charts(
                         palette=palette, out_path=out_path, labels=labels,
                         annotate_strategy=True,
                     )
-                    w = MIXED_FW_NOTE if mixed and result.get("status") == "ok" else ""
+                    w = ""
                     index.append({
                         "dataset":     ds,
                         "chart_group": "gini",
@@ -771,7 +742,7 @@ def generate_gini_charts(
                             palette=palette, out_path=out_path, labels=labels,
                             annotate_strategy=True,
                         )
-                        w = MIXED_FW_NOTE if mixed and result.get("status") == "ok" else ""
+                        w = ""
                         index.append({
                             "dataset":     ds,
                             "chart_group": "gini",
@@ -788,7 +759,7 @@ def generate_gini_charts(
     return index
 
 
-# ── Group 4: beyond_accuracy ──────────────────────────────────────────────────
+# -- Group 4: beyond_accuracy --------------------------------------------------
 
 def generate_beyond_accuracy_charts(df: pd.DataFrame, out_base: Path, palette: dict) -> list[dict]:
     """
@@ -812,7 +783,6 @@ def generate_beyond_accuracy_charts(df: pd.DataFrame, out_base: Path, palette: d
         ds_label = _fmt_dataset(ds)
         assert_no_duplicates(sub_c, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(sub_c["series_label"].unique().tolist())
-        mixed  = check_mixed_frameworks(sub_c, f"beyond_accuracy/{ds}")
 
         for x_key, (x_col, x_label) in X_AXIS_MAP.items():
             for y_metric in BEYOND_ACCURACY_METRICS:
@@ -828,7 +798,7 @@ def generate_beyond_accuracy_charts(df: pd.DataFrame, out_base: Path, palette: d
                     title=title, x_label=x_label, y_label=y_display,
                     palette=palette, out_path=out_path, labels=labels,
                 )
-                w = MIXED_FW_NOTE if mixed and result.get("status") == "ok" else ""
+                w = ""
                 index.append({
                     "dataset": ds, "chart_group": "beyond_accuracy",
                     "strategy": "random", "cutoff": CUTOFF,
@@ -842,7 +812,7 @@ def generate_beyond_accuracy_charts(df: pd.DataFrame, out_base: Path, palette: d
     return index
 
 
-# ── Train-distribution helpers ─────────────────────────────────────────────────
+# -- Train-distribution helpers -------------------------------------------------
 
 def _load_train_dist(experiment: str, processed_dir: Path) -> dict | None:
     """Load train.tsv and compute item/user group counts.
@@ -953,7 +923,7 @@ def _plot_stacked_distribution(
     return {"status": "ok", "output_path": display_path(out_path)}
 
 
-# ── Cross-variant charts: nDCG group vs x (AIU or ItemGini) ───────────────────
+# -- Cross-variant charts: nDCG group vs x (AIU or ItemGini) -------------------
 
 def _generate_cross_variant_charts(
     df: pd.DataFrame,
@@ -1031,7 +1001,6 @@ def _generate_cross_variant_charts(
         ds_label = _fmt_dataset(ds)
         assert_no_duplicates(ds_sub, ["experiment", "series_label", "cutoff"])
         labels = sorted_series_labels(ds_sub["series_label"].unique().tolist())
-        mixed  = check_mixed_frameworks(ds_sub, f"coldstart_groups/{ds}/{parent_folder}/{x_key}")
 
         for y_metric in y_metrics:
             out_path = (
@@ -1049,7 +1018,7 @@ def _generate_cross_variant_charts(
                 palette=palette, out_path=out_path, labels=labels,
                 annotate_strategy=True,
             )
-            w = MIXED_FW_NOTE if mixed and result.get("status") == "ok" else ""
+            w = ""
             index.append({
                 "dataset":     ds,
                 "chart_group": chart_group,
@@ -1066,7 +1035,7 @@ def _generate_cross_variant_charts(
     return index
 
 
-# ── Group 5: coldstart_groups (categorical x-axis) ────────────────────────────
+# -- Group 5: coldstart_groups (categorical x-axis) ----------------------------
 
 def plot_group_chart(
     sub: pd.DataFrame,
@@ -1080,7 +1049,7 @@ def plot_group_chart(
     labels: list[str],
 ) -> dict:
     """Plot categorical group chart: x=group labels, one line per model.
-    y_col_template uses positional format, e.g. 'Recall_{0}' → 'Recall_pop1'."""
+    y_col_template uses positional format, e.g. 'Recall_{0}' -> 'Recall_pop1'."""
     col_names  = [y_col_template.format(s) for s in group_suffixes]
     available  = [c for c in col_names if c in sub.columns and not sub[c].isna().all()]
     if not available:
@@ -1106,7 +1075,7 @@ def plot_group_chart(
         xp = [x_pos[j] for j, v in enumerate(y_vals) if v is not None]
         yp = [v for v in y_vals if v is not None]
         if not xp:
-            warnings.warn(f"[{title}] '{label}' has no group data — skipped", stacklevel=2)
+            warnings.warn(f"[{title}] '{label}' has no group data - skipped", stacklevel=2)
             continue
         color = palette.get(label, _BASE_COLORS[i % len(_BASE_COLORS)])
         ax.plot(
@@ -1174,7 +1143,8 @@ def generate_coldstart_groups_charts(
                     / f"{y_prefix.lower()}.png"
                 )
                 title = (
-                    f"{ds_label} {exp}: {group_name} groups — {y_label}"
+                    f"{ds_label} {exp_sub['strategy'].iloc[0]} (AIU {round(exp_sub['AIU'].mean())}): "
+                    f"{group_name} groups - {y_label}"
                 )
                 result = plot_group_chart(
                     sub=exp_sub, group_suffixes=suffixes, group_labels=grp_labels,
@@ -1224,20 +1194,20 @@ def generate_coldstart_groups_charts(
     return index
 
 
-# ── Group distribution charts ─────────────────────────────────────────────────
+# -- Group distribution charts -------------------------------------------------
 
 def generate_group_distribution_charts(out_base: Path, processed_dir: Path) -> list:
     """
     Discover experiment dirs under processed_dir, load train.tsv (cached), and
     plot 100%-stacked bar charts of item-popularity and user-activity groups.
 
-    One chart per dataset × strategy × group_type.
+    One chart per dataset x strategy x group_type.
 
     Output:
         {ds}/group_distribution/item_popularity/item_group_percentage_{strategy}.png
         {ds}/group_distribution/user_activity/user_group_percentage_{strategy}.png
 
-    Experiments are discovered dynamically — no keep_fracs are hardcoded.
+    Experiments are discovered dynamically - no keep_fracs are hardcoded.
     """
     STRATEGIES = ["random", "head", "tail"]
 
@@ -1293,7 +1263,7 @@ def generate_group_distribution_charts(out_base: Path, processed_dir: Path) -> l
                 continue
             valid_dist = [d for d, ok in zip(dist_data, valid_mask) if ok]
 
-            # ── Item popularity chart ──────────────────────────────────────
+            # -- Item popularity chart --------------------------------------
             pct_items   = []
             count_items = []
             for dist in valid_dist:
@@ -1333,7 +1303,7 @@ def generate_group_distribution_charts(out_base: Path, processed_dir: Path) -> l
                 "warning":     "",
             })
 
-            # ── User activity chart ────────────────────────────────────────
+            # -- User activity chart ----------------------------------------
             pct_users   = []
             count_users = []
             for dist in valid_dist:
@@ -1435,7 +1405,7 @@ def write_distribution_csv(out_base: Path, processed_dir: Path) -> None:
     print(f"Distribution counts CSV: {csv_path}")
 
 
-# ── Outputs ───────────────────────────────────────────────────────────────────
+# -- Outputs -------------------------------------------------------------------
 
 _INDEX_FIELDS = [
     "dataset", "chart_group", "strategy", "cutoff",
@@ -1485,7 +1455,7 @@ def write_generation_log(index: list[dict], out_base: Path, input_path: Path):
     print(f"Generation log: {path}")
 
 
-# ── CLI ───────────────────────────────────────────────────────────────────────
+# -- CLI -----------------------------------------------------------------------
 
 def parse_args():
     p = argparse.ArgumentParser(

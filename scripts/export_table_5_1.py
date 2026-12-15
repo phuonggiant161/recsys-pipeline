@@ -20,9 +20,10 @@ for mdl in MODELS:
             row[(ds, k, m)] = (mean.loc[(ds, lv, mdl, k), m], std.loc[(ds, lv, mdl, k), m])
         rows.append(row)
 # paired t-test + Holm (same procedure as aggregate_runs.py, nDCG@20 there)
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "scripts"))
 import itertools, aggregate_runs as ar
-RUNS = list("ABCDE")
+from src.paths import discover_runs
+RUNS = [f"seed{x}" for x in discover_runs()]
 notsig, prow = {}, []
 for (ds, lv, k), sub in r.groupby(["dataset", "AIU_l", "cutoff"]):
     for m in ("nDCG", "Recall"):
@@ -52,9 +53,9 @@ def cell_txt(rw, c):
     ds, k, m = c
     return txt(rw[c]) + (" †" if notsig.get((ds, rw["AIU"], k, m, rw["Algorithm"]), False) else "")
 DS = {"amazon": "Amazon", "hm": "H&M"}
-note = ("Mean ± std over the 5 runs A-E (random thinning). Bold: best algorithm at that AIU level "
+note = ("Mean ± std over the replicates (one per thinning seed) (random thinning). Bold: best algorithm at that AIU level "
         "(per column); underlined: second best. †: not significantly different from the best algorithm "
-        "(paired t-test over the 5 runs, Holm correction over the 36 algorithm pairs, p ≥ 0.05). "
+        "(paired t-test over the replicates, Holm correction over the 36 algorithm pairs, p >= 0.05). "
         "Full p-values: results/performance/ttest_holm_pvalues_table_5_1.xlsx.")
 # xlsx
 from openpyxl import Workbook

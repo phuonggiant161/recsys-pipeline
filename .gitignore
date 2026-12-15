@@ -1,8 +1,12 @@
+# Environments and caches
 venv/
-.venv-twotower/
+.venv*/
 __pycache__/
 *.py[cod]
-dev/
+
+# Local-only archive of files that are not needed to run the pipeline
+backup/
+
 *.zip
 
 # Model checkpoints and weights
@@ -17,37 +21,30 @@ log/
 logs/
 log_tensorboard/
 
-# All experiment outputs (results, checkpoints, figures, summaries)
+# All experiment outputs (per-replicate results, summaries, figures)
 results/
 
 # Elliot outputs written to external/results/ (generated, not source)
 external/results/
 
+# Data: raw input and everything the pipeline generates per replicate
 data/raw/*
 data/processed/*
 data/recbole/
-data/processed_*/
-data/recbole_*/
-data/processed_old_*/
-data/reports/[A-E]/
-kaggle_upload/
+data/reports/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/reports/.gitkeep
 
 *.csv
 *.tsv
 
-!data/raw/.gitkeep
-!data/processed/.gitkeep
-!data/reports/.gitkeep
-!data/reports/*.csv
+# Generated Elliot configs (one folder per replicate seed)
+external/elliot/config_files/seed*/
 
-
-# Third-party LibRecommender 1.5.2 source: only the pure-Python `libreco` package
-# is tracked, so Kaggle can use it via PYTHONPATH (the PyPI sdist fails to build there).
+# Third-party LibRecommender 1.5.2 source: only the pure-Python `libreco` package is tracked
 external/[Ll]ib[Rr]ecommender/*
 !external/[Ll]ib[Rr]ecommender/libreco/
-
-# Ad-hoc backup folders created during rerun cleanups (large model/data dumps)
-_backup*/
 
 # Office lock files (created while a file is open in Excel/Word)
 ~$*

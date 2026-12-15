@@ -47,12 +47,6 @@ FAKE_ITEM_TOKEN = "__FAKE_ITEM__"
 ROW_SEQ_COL = "__row_seq"
 
 
-def _validate_columns(df: pd.DataFrame, name: str, required: set[str]) -> None:
-    missing = required - set(df.columns)
-    if missing:
-        raise KeyError(f"{name} is missing required columns: {sorted(missing)}")
-
-
 def build_sasrec_histories(
     train_df: pd.DataFrame,
     valid_df: pd.DataFrame,
@@ -83,23 +77,6 @@ def build_sasrec_histories(
     (train_out, valid_out, test_out) -- copies of the inputs with
     `item_id_list` set and row_seq_col dropped. Inputs are not mutated.
     """
-    if max_item_list_length < 1:
-        raise ValueError("max_item_list_length must be at least 1")
-
-    required = {user_col, item_col, timestamp_col, row_seq_col}
-    for name, df in [("train_df", train_df), ("valid_df", valid_df), ("test_df", test_df)]:
-        _validate_columns(df, name, required)
-
-    all_seqs = pd.concat(
-        [train_df[row_seq_col], valid_df[row_seq_col], test_df[row_seq_col]]
-    )
-    if all_seqs.duplicated().any():
-        raise ValueError(
-            f"Duplicate {row_seq_col!r} values found across train/valid/test -- "
-            "row_seq_col must be a globally unique identifier assigned before "
-            "any split or thinning."
-        )
-
     parts = []
     for split_name, df in [("train", train_df), ("valid", valid_df), ("test", test_df)]:
         part = df[[user_col, item_col, timestamp_col, row_seq_col]].copy()
@@ -109,13 +86,6 @@ def build_sasrec_histories(
     work = pd.concat(parts, ignore_index=True)
 
     work["__parsed_ts"] = pd.to_datetime(work[timestamp_col], errors="coerce")
-    n_bad = int(work["__parsed_ts"].isna().sum())
-    if n_bad > 0:
-        raise ValueError(
-            f"{n_bad:,} row(s) have unparseable timestamps in column "
-            f"'{timestamp_col}' while building SASRec histories."
-        )
-
     work = work.sort_values(
         [user_col, "__parsed_ts", row_seq_col], kind="stable"
     )

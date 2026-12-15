@@ -49,9 +49,9 @@ def style(rank, r, label):
 txt = lambda v: "N/A" if v is None else f"{v[0]:.4f} ± {v[1]:.4f}" + (" †" if v[2] else "")
 CAP = {"amazon": "Table 5.2. nDCG@20 per user group (U1 ... U21+) and item popularity group (Pop1 ... Pop21+), Amazon",
        "hm": "Table 5.3. nDCG@20 per user group (U1 ... U21+) and item popularity group (Pop1 ... Pop21+), H&M"}
-NOTE = ("Mean ± std over the 5 runs A-E (random thinning). Bold: best algorithm at that AIU level (per column); "
+NOTE = ("Mean ± std over the replicates (one per thinning seed) (random thinning). Bold: best algorithm at that AIU level (per column); "
         "underlined: second best. †: not significantly different from the best algorithm (paired t-test over "
-        "the 5 runs, Holm correction over the 36 algorithm pairs, p ≥ 0.05). "
+        "the replicates, Holm correction over the 36 algorithm pairs, p >= 0.05). "
         "N/A: group ignored at this level (mean share of test users < 0.5%).")
 
 from openpyxl import Workbook

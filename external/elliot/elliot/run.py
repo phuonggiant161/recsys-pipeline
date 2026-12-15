@@ -9,6 +9,7 @@ __email__ = 'vitowalter.anelli@poliba.it, claudio.pomo@poliba.it'
 
 import importlib
 import json
+import os
 import sys
 from os import path
 from pathlib import Path
@@ -55,7 +56,7 @@ def _capture_elliot_artifact(single, base):
 
         # Project root: external/elliot/elliot/run.py → 4 parents up
         proj_root = Path(__file__).resolve().parent.parent.parent.parent
-        meta_dir  = proj_root / "results" / "selected_artifacts" / dataset_name
+        meta_dir  = proj_root / "results" / "runs" / f"seed{os.environ['RECSYS_SEED']}" / "selected_artifacts" / dataset_name
         meta_dir.mkdir(parents=True, exist_ok=True)
         meta_file = meta_dir / f"{model_short}.json"
 

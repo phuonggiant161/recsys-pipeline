@@ -26,11 +26,11 @@ def save_dataset_folder(
     metadata: dict
 ) -> None:
 
-    """Lưu dataset đã chuẩn hóa thành folder với 4 file:
-- interactions.csv: chứa tất cả các record tương tác (customer_id, article_id)
-- users.csv: chứa danh sách người dùng
-- items.csv: chứa danh sách sản phẩm
-- metadata.json: chứa thông tin metadata bổ sung (nếu có)"""
+    """Save a normalized dataset as a folder with 4 files:
+- interactions.csv: all interaction records
+- users.csv: list of users
+- items.csv: list of items
+- metadata.json: extra metadata (if any)"""
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -75,12 +75,12 @@ def save_train_test_folder(
     item_col: str,
     metadata: dict,
 ) -> None:
-    """Lưu dataset đã chia train/test thành folder với 5 file:
-- train.csv: chứa các record dùng để train model
-- test.csv: chứa các record dùng để evaluate model
-- users.csv: chứa danh sách người dùng trong train và test
-- items.csv: chứa danh sách sản phẩm trong train và test
-- metadata.json: chứa thông tin metadata bổ sung (nếu có)"""
+    """Save a train/test dataset as a folder with 5 files:
+- train.csv: records used to train the model
+- test.csv: records used to evaluate the model
+- users.csv: users present in train and test
+- items.csv: items present in train and test
+- metadata.json: extra metadata (if any)"""
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -94,7 +94,7 @@ def save_train_test_folder(
     train_df.to_csv(train_path, index=False)
     test_df.to_csv(test_path, index=False)
 
-    # chuyển sang format chuẩn tsv của elliot
+    # convert to the Elliot tsv format
     train_elliot = train_df[[user_col, item_col]].drop_duplicates().copy()
     test_elliot = test_df[[user_col, item_col]].drop_duplicates().copy()
 
@@ -139,7 +139,7 @@ def save_train_valid_test_folder(
     item_col: str,
     metadata: dict,
 ) -> None:
-    """Lưu dataset đã chia train/valid/test thành folder với 7 file:
+    """Save a train/valid/test dataset as a folder with 7 files:
 - train.csv, valid.csv, test.csv
 - train.tsv, valid.tsv, test.tsv  (Elliot format: user\\titem\\t1, no header)
 - users.csv, items.csv
