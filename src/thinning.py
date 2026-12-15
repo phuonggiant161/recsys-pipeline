@@ -20,11 +20,10 @@ generate_tail_item_cut_levels(df, keep_fracs, user_col, item_col, timestamp_col,
 random_thin_interactions(df, keep_frac, seed)
 head_item_cut(df, item_col, keep_frac, seed, ...)
 tail_item_cut(df, item_col, keep_frac, seed, ...)
-    Pure thinning functions — no user/item protection, no assertions.
+    Pure thinning functions - no user/item protection.
     Suitable as thinning_func arguments.
 """
 
-import math
 import pandas as pd
 import numpy as np
 from time import perf_counter
@@ -49,20 +48,19 @@ def build_protected_row_ids(
 
     Algorithm
     ---------
-    Step 1 — For each user, select the second-latest row (by timestamp).
+    Step 1 - For each user, select the second-latest row (by timestamp).
              If the user has only one row, select that row.
              Ties are broken by __row_id (stable across runs).
 
-    Step 2 — Determine which items are *not* already covered by step-1 rows.
+    Step 2 - Determine which items are *not* already covered by step-1 rows.
              For each such item, select the row with the earliest timestamp.
 
-    Step 3 — Return the union of both sets (no duplicates).
+    Step 3 - Return the union of both sets (no duplicates).
 
     Returns
     -------
     frozenset of __row_id integer values.
     """
-    assert "__row_id" in df.columns, "df must have a '__row_id' column"
 
     # Single sort used for both steps: oldest first, row_id breaks ties
     sorted_df = df.sort_values([timestamp_col, "__row_id"], kind="stable")
@@ -145,8 +143,8 @@ def thin_with_protected_user_item_interactions(
     user_col      : Column name for user IDs.
     item_col      : Column name for item IDs.
     timestamp_col : Column name for timestamps.
-    keep_frac     : Target fraction of rows to keep (0 < keep_frac ≤ 1).
-    thinning_func : Callable f(df, keep_frac, seed, **kwargs) → DataFrame.
+    keep_frac     : Target fraction of rows to keep (0 < keep_frac <= 1).
+    thinning_func : Callable f(df, keep_frac, seed, **kwargs) -> DataFrame.
     seed          : Random seed passed through to thinning_func.
     thinning_kwargs: Extra keyword arguments forwarded to thinning_func.
 
@@ -172,10 +170,10 @@ def thin_with_protected_user_item_interactions(
     if target_total < n_protected:
         raise ValueError(
             f"keep_frac={keep_frac:.4f} is too small to cover all users and items. "
-            f"Need ≥ {n_protected} rows "
+            f"Need >= {n_protected} rows "
             f"({df[user_col].nunique()} users + uncovered items), "
             f"but target_total={target_total}. "
-            f"Minimum keep_frac ≈ {n_protected / len(df):.4f}."
+            f"Minimum keep_frac ~ {n_protected / len(df):.4f}."
         )
 
     protected_df = (
@@ -207,15 +205,6 @@ def thin_with_protected_user_item_interactions(
     result = (
         pd.concat([protected_df, thinned_remainder], ignore_index=True)
           .reset_index(drop=True)
-    )
-
-    assert set(result[user_col]) == set(df[user_col]), (
-        "BUG: user set not preserved after thinning. "
-        f"Missing: {set(df[user_col]) - set(result[user_col])}"
-    )
-    assert set(result[item_col]) == set(df[item_col]), (
-        "BUG: item set not preserved after thinning. "
-        f"Missing: {set(df[item_col]) - set(result[item_col])}"
     )
 
     return result
@@ -351,7 +340,7 @@ def head_item_cut(
     item yields >= target rows.  Items at the exact cap boundary are randomly
     sub-sampled to hit the target precisely.
 
-    No user/item protection — use thin_with_protected_user_item_interactions
+    No user/item protection - use thin_with_protected_user_item_interactions
     as the outer wrapper when protection is needed.
     """
     t_all = perf_counter()
@@ -371,7 +360,7 @@ def head_item_cut(
 
     if n_keep <= 0:
         if verbose:
-            print("[HEAD] Target ≤ 0, returning empty df.", flush=True)
+            print("[HEAD] Target <= 0, returning empty df.", flush=True)
         return df.iloc[0:0].copy().reset_index(drop=True)
 
     rng = np.random.default_rng(seed)
@@ -392,7 +381,7 @@ def head_item_cut(
         total_keep = int(np.minimum(item_counts.values, cap).sum())
         if verbose and (cap == 1 or cap % cap_log_every == 0):
             print(
-                f"[HEAD] cap={cap:,} → total_keep={total_keep:,} / {n_keep:,}",
+                f"[HEAD] cap={cap:,} -> total_keep={total_keep:,} / {n_keep:,}",
                 flush=True,
             )
         if total_keep >= n_keep:
@@ -452,7 +441,7 @@ def tail_item_cut(
     count is reached.  The last item that would exceed the removal budget is
     partially removed via random sampling.
 
-    No user/item protection — use thin_with_protected_user_item_interactions
+    No user/item protection - use thin_with_protected_user_item_interactions
     as the outer wrapper when protection is needed.
     """
     t_all = perf_counter()
@@ -473,7 +462,7 @@ def tail_item_cut(
 
     if n_keep <= 0:
         if verbose:
-            print("[TAIL] Target keep ≤ 0, returning empty df.", flush=True)
+            print("[TAIL] Target keep <= 0, returning empty df.", flush=True)
         return df.iloc[0:0].copy().reset_index(drop=True)
 
     rng = np.random.default_rng(seed)

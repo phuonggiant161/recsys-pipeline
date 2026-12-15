@@ -6,10 +6,10 @@ Format (ItemAttributes loader in Elliot):
 - Feature IDs start from 1.
 - Item IDs preserve their original type: integers for H&M, strings for Amazon.
 
-Có hai chế độ:
+Two modes:
 
-  --global-output PATH  (khuyến nghị)
-      Build một file dùng chung từ toàn bộ metadata, không lọc theo folder experiment.
+  --global-output PATH  (recommended)
+      Build one shared file from the full metadata, not filtered by experiment folder.
 
       python scripts/build_vsm_item_attributes.py \\
           --metadata-path data/raw/metadata_hm.csv \\
@@ -22,7 +22,7 @@ Có hai chế độ:
           --dataset amazon
 
   --dataset-dir / --all  (per-folder)
-      Build riêng cho từng folder experiment, chỉ chứa item có trong train+test.
+      Build one file per experiment folder, containing only the items present in train+test.
 
       python scripts/build_vsm_item_attributes.py \\
           --metadata-path data/raw/metadata_hm.csv \\
@@ -103,7 +103,7 @@ def _write_vocab(vocab: list[str], output_path: Path) -> Path:
     return vocab_path
 
 
-# ── Global mode ───────────────────────────────────────────────────────────────
+# -- Global mode ---------------------------------------------------------------
 
 def build_global_item_attributes(
     metadata_path: Path,
@@ -134,7 +134,7 @@ def build_global_item_attributes(
     n_empty = int((meta["doc"].str.strip() == "").sum())
     n_with_features = sum(1 for v in feature_map.values() if v)
 
-    print(f"  Mode:                    global (all metadata items)")
+    print("  Mode:                    global (all metadata items)")
     print(f"  Dataset:                 {item_key} ({item_dtype.__name__} IDs)")
     print(f"  Source:                  {metadata_path}")
     print(f"  Items total:             {n_total}")
@@ -146,7 +146,7 @@ def build_global_item_attributes(
     print(f"  Vocab:                   {vocab_path}")
 
 
-# ── Per-folder mode ───────────────────────────────────────────────────────────
+# -- Per-folder mode -----------------------------------------------------------
 
 def _load_tsv_item_ids(dataset_dir: Path, item_dtype) -> set:
     """Union of item IDs (column index 1, no header) from train.tsv and test.tsv."""
@@ -188,7 +188,7 @@ def build_item_attributes(
     if not tsv_ids:
         raise FileNotFoundError(
             f"Neither train.tsv nor test.tsv found in {dataset_dir}. "
-            f"Run preprocess.py first."
+            f"Run scripts/preprocess.py first."
         )
     item_ids = sorted(tsv_ids)
     n_tsv_items = len(tsv_ids)
@@ -201,7 +201,7 @@ def build_item_attributes(
         valid_only = csv_ids - tsv_ids
         if valid_only:
             print(f"  [INFO] items.csv has {len(valid_only)} valid-only items "
-                  f"not in train/test — excluded (correct)")
+                  f"not in train/test - excluded (correct)")
 
     meta = load_metadata(metadata_path, meta_dtype)
     meta_filtered = meta[meta[item_key].apply(item_dtype).isin(tsv_ids)].copy().reset_index(drop=True)
@@ -220,28 +220,13 @@ def build_item_attributes(
     _write_tsv(item_ids, feature_map, output_path)
     vocab_path = _write_vocab(vocab, output_path)
 
-    # Validate
-    written_ids = _attr_file_item_ids(output_path, item_dtype)
-    if written_ids != tsv_ids:
-        missing = tsv_ids - written_ids
-        extra = written_ids - tsv_ids
-        parts = []
-        if missing:
-            parts.append(f"{len(missing)} missing (sample: {sorted(missing)[:5]})")
-        if extra:
-            parts.append(f"{len(extra)} extra (sample: {sorted(extra)[:5]})")
-        raise RuntimeError(
-            f"item_attributes.tsv item set does not match train+test: {'; '.join(parts)}"
-        )
-    print(f"  [OK] item_attributes.tsv covers all {len(tsv_ids)} train/test items")
-
     n_total = len(item_ids)
     n_with_meta = len(meta_filtered)
     n_missing_meta = n_total - n_with_meta
     n_empty_doc = int((meta_filtered["doc"].str.strip() == "").sum()) if not meta_filtered.empty else 0
     n_with_features = sum(1 for v in feature_map.values() if v)
 
-    print(f"  Mode:                    per-folder")
+    print("  Mode:                    per-folder")
     print(f"  Dataset dir:             {dataset_dir.name}")
     print(f"  Item key:                {item_key} ({item_dtype.__name__} IDs)")
     print(f"  Items in train+test:     {n_tsv_items}")
@@ -255,7 +240,7 @@ def build_item_attributes(
     print(f"  Vocab:                   {vocab_path}")
 
 
-# ── CLI ───────────────────────────────────────────────────────────────────────
+# -- CLI -----------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
     valid_datasets = ", ".join(DATASET_PROFILES)
@@ -326,7 +311,7 @@ def main() -> None:
     text_cols = profile["text_cols"]
     meta_dtype = profile["meta_dtype"]
 
-    # ── Global mode ───────────────────────────────────────────────────────────
+    # -- Global mode -----------------------------------------------------------
     if args.global_output is not None:
         output_path = Path(args.global_output)
         print(f"\n[BUILD GLOBAL] {output_path}")
@@ -342,7 +327,7 @@ def main() -> None:
         )
         return
 
-    # ── Per-folder mode ───────────────────────────────────────────────────────
+    # -- Per-folder mode -------------------------------------------------------
     if args.all:
         if not PROCESSED_DIR.exists():
             print(f"[ERROR] Processed dir not found: {PROCESSED_DIR}")

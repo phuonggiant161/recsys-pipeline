@@ -18,14 +18,14 @@ import pandas as pd
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
 
-# ── Shared vectorizer-preprocessing constants ─────────────────────────────────
+# -- Shared vectorizer-preprocessing constants ---------------------------------
 # Reused as-is by both CountVectorizer (VSM) and TfidfVectorizer (Two-Tower)
 # so the two representations are built from directly comparable tokenization.
 MIN_DF = 2
 MAX_FEATURES = 50_000
 TOKEN_PATTERN = r"(?u)[a-zA-Z0-9]+"
 
-# ── Dataset profiles ─────────────────────────────────────────────────────────
+# -- Dataset profiles ---------------------------------------------------------
 # item_key            : column name for item identifier in metadata CSV
 # item_dtype          : Python type for item IDs (int for H&M, str for Amazon)
 # text_cols           : columns concatenated into the item document (`doc`)
@@ -57,7 +57,7 @@ def get_dataset_profile(dataset: str) -> dict:
     return DATASET_PROFILES[dataset]
 
 
-# ── Metadata loading ────────────────────────────────────────────────────────
+# -- Metadata loading --------------------------------------------------------
 
 def load_metadata(metadata_path: Path, meta_dtype: dict | None = None) -> pd.DataFrame:
     """Load metadata CSV and strip a leading UTF-8 BOM from column names."""
@@ -68,7 +68,7 @@ def load_metadata(metadata_path: Path, meta_dtype: dict | None = None) -> pd.Dat
     return meta
 
 
-# ── Text handling ────────────────────────────────────────────────────────────
+# -- Text handling ------------------------------------------------------------
 
 def safe_str(val) -> str:
     """Convert a value to string -- handles NaN, list, dict safely."""
@@ -96,7 +96,7 @@ def build_doc_column(df: pd.DataFrame, text_cols: list[str]) -> pd.DataFrame:
     return df
 
 
-# ── Item-identity hygiene ────────────────────────────────────────────────────
+# -- Item-identity hygiene ----------------------------------------------------
 
 def drop_null_item_ids(df: pd.DataFrame, item_key: str) -> pd.DataFrame:
     """Drop rows with a null item_key, printing a clear warning if any exist."""

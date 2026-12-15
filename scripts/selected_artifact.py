@@ -2,7 +2,7 @@
 Shared utilities for reading/writing selected-artifact metadata.
 
 Metadata is stored at:
-    results/selected_artifacts/<dataset>/<model>.json
+    results/runs/seed<S>/selected_artifacts/<dataset>/<model>.json
 
 Rules enforced here:
 - Write is atomic (rename from .tmp so the file is never half-written).
@@ -10,10 +10,16 @@ Rules enforced here:
 - Never uses "latest file", "max iteration", or scan-to-guess logic.
 """
 import json
+import sys
 from pathlib import Path
 
-_PROJECT_ROOT  = Path(__file__).resolve().parent.parent
-_ARTIFACTS_DIR = _PROJECT_ROOT / "results" / "selected_artifacts"
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_PROJECT_ROOT))
+from src.paths import active_results_dir  # noqa: E402
+
+
+def _artifacts_dir() -> Path:
+    return active_results_dir() / "selected_artifacts"
 
 
 def write_artifact(*, framework, dataset, model, selected_artifact,
@@ -22,7 +28,7 @@ def write_artifact(*, framework, dataset, model, selected_artifact,
 
     Returns (meta_file_path, data_dict).
     """
-    meta_dir = _ARTIFACTS_DIR / dataset
+    meta_dir = _artifacts_dir() / dataset
     meta_dir.mkdir(parents=True, exist_ok=True)
     meta_file = meta_dir / f"{model}.json"
 
@@ -55,7 +61,7 @@ def read_artifact(dataset, model, *, resolve_path=True):
 
     Never falls back to latest/max-iteration.
     """
-    meta_file = _ARTIFACTS_DIR / dataset / f"{model}.json"
+    meta_file = _artifacts_dir() / dataset / f"{model}.json"
     if not meta_file.exists():
         raise FileNotFoundError(
             f"\n[selected_artifact] No metadata found for "

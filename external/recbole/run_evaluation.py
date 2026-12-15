@@ -1,15 +1,23 @@
 import argparse
 import csv
 import json
+import os
 import sys
 from pathlib import Path
 import numpy as np
 import pandas as pd
 np.float = float
 
+# The replicate must be known at import time (it selects every results/data path).
+if "--seed" in sys.argv:
+    os.environ["RECSYS_SEED"] = sys.argv[sys.argv.index("--seed") + 1]
+if "RECSYS_SEED" not in os.environ:
+    sys.exit("Pass --seed <S> to select the replicate.")
+
 _PROJECT_ROOT   = Path(__file__).resolve().parent.parent.parent
 _SCRIPTS_DIR    = _PROJECT_ROOT / "scripts"
-_ARTIFACTS_ROOT = _PROJECT_ROOT / "results" / "selected_artifacts"
+_RESULTS_ROOT   = _PROJECT_ROOT / "results" / "runs" / f"seed{os.environ['RECSYS_SEED']}"
+_ARTIFACTS_ROOT = _RESULTS_ROOT / "selected_artifacts"
 
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
@@ -27,7 +35,7 @@ _pop_metrics = [
     'PopRecall_pop11_20', 'PopRecall_pop21_40', 'PopRecall_pop41plus',
     'PopNDCG_pop1',       'PopNDCG_pop2_5',     'PopNDCG_pop6_10',
     'PopNDCG_pop11_20',   'PopNDCG_pop21_40',   'PopNDCG_pop41plus',
-    # merged group (pop21_40 ∪ pop41plus), reported in addition to the fine groups
+    # merged group (pop21_40 union pop41plus), reported in addition to the fine groups
     'PopRecall_pop21plus', 'PopNDCG_pop21plus',
 ]
 _user_metrics = [
@@ -35,7 +43,7 @@ _user_metrics = [
     'UserRecall_u11_20', 'UserRecall_u21_40', 'UserRecall_u41plus',
     'UserNDCG_u1',       'UserNDCG_u2_5',     'UserNDCG_u6_10',
     'UserNDCG_u11_20',   'UserNDCG_u21_40',   'UserNDCG_u41plus',
-    # merged group (u21_40 ∪ u41plus), reported in addition to the fine groups
+    # merged group (u21_40 union u41plus), reported in addition to the fine groups
     'UserRecall_u21plus', 'UserNDCG_u21plus',
 ]
 _beyond_metrics = ['ItemCoverage', 'AveragePopularity', 'GiniIndex', 'TailPercentage']
@@ -48,11 +56,11 @@ _beyond_metrics = ['ItemCoverage', 'AveragePopularity', 'GiniIndex', 'TailPercen
 def _save_beyond_accuracy_result(dataset_name, model_name, test_result):
     """Save beyond-accuracy metrics per cutoff to *_beyond.tsv using canonical column names.
 
-    RecBole native → canonical:
-      itemcoverage      → ItemCoverage
-      averagepopularity → AveragePopularity
-      giniindex         → Gini
-      tailpercentage    → TailPercentage
+    RecBole native -> canonical:
+      itemcoverage      -> ItemCoverage
+      averagepopularity -> AveragePopularity
+      giniindex         -> Gini
+      tailpercentage    -> TailPercentage
     """
     _beyond_map = {
         'itemcoverage':      'ItemCoverage',
@@ -79,7 +87,7 @@ def _save_beyond_accuracy_result(dataset_name, model_name, test_result):
     if not by_cutoff:
         return
 
-    out_dir  = _PROJECT_ROOT / "results" / "recbole" / dataset_name / "performance"
+    out_dir  = _RESULTS_ROOT / "recbole" / dataset_name / "performance"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / f"{model_name}_beyond.tsv"
 
@@ -108,7 +116,7 @@ def _save_evaluation_result(dataset_name, model_name, artifact_path, test_result
     honest), "artifact" for external precomputed-recommendation evaluation
     (never call a recommendation TSV a "checkpoint").
     """
-    out_dir  = _PROJECT_ROOT / "results" / "recbole" / dataset_name / "performance"
+    out_dir  = _RESULTS_ROOT / "recbole" / dataset_name / "performance"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / f"{model_name}_evaluation.tsv"
 
@@ -137,7 +145,7 @@ def _run_checkpoint(
     # Fast skip when caller already knows dataset/model (avoids loading the checkpoint)
     if dataset_name and model_name:
         out_file = (
-            _PROJECT_ROOT / "results" / "recbole" / dataset_name / "performance"
+            _RESULTS_ROOT / "recbole" / dataset_name / "performance"
             / f"{model_name}_evaluation.tsv"
         )
         if out_file.exists() and not overwrite:
@@ -152,14 +160,14 @@ def _run_checkpoint(
 
     # Fallback skip check for the -f path where dataset/model were unknown before load
     out_file = (
-        _PROJECT_ROOT / "results" / "recbole" / dataset_name / "performance"
+        _RESULTS_ROOT / "recbole" / dataset_name / "performance"
         / f"{model_name}_evaluation.tsv"
     )
     if out_file.exists() and not overwrite:
         print(f"  [SKIP] {out_file.relative_to(_PROJECT_ROOT)}  (use --overwrite)")
         return "skip"
 
-    # tail_ratio=0.1 → bottom 10% least-popular items (fraction branch in TailPercentage)
+    # tail_ratio=0.1 -> bottom 10% least-popular items (fraction branch in TailPercentage)
     config['tail_ratio'] = 0.1
     _additional = _pop_metrics + _user_metrics + _beyond_metrics
     config['metrics'] = list(dict.fromkeys(list(config['metrics']) + _additional))
@@ -191,7 +199,7 @@ def _run_checkpoint(
 # ---------------------------------------------------------------------------
 
 _NEUTRAL_CONFIG_FILE = _PROJECT_ROOT / "configs" / "recbole" / "bpr.yml"
-_RECBOLE_DATA_ROOT   = _PROJECT_ROOT / "data" / "recbole"
+_RECBOLE_DATA_ROOT   = _PROJECT_ROOT / "data" / "recbole" / f"seed{os.environ['RECSYS_SEED']}"
 
 _POP_GROUP_KEYS = ["pop1", "pop2_5", "pop6_10", "pop11_20", "pop21_40", "pop41plus", "pop21plus"]
 
@@ -478,7 +486,7 @@ def _run_external_recommendations(
         raise ValueError("_run_external_recommendations requires dataset_name and model_name.")
 
     out_file = (
-        _PROJECT_ROOT / "results" / "recbole" / dataset_name / "performance"
+        _RESULTS_ROOT / "recbole" / dataset_name / "performance"
         / f"{model_name}_evaluation.tsv"
     )
     if out_file.exists() and not overwrite:
@@ -539,7 +547,7 @@ def _is_unmasked_elliot(meta: dict) -> bool:
 def _discover_pairs(filter_str: str | None, model_filter: str | None) -> list[tuple[str, str]]:
     """Return supported (dataset, model) pairs from results/selected_artifacts/."""
     if not _ARTIFACTS_ROOT.exists():
-        raise SystemExit(f"ERROR: {_ARTIFACTS_ROOT} does not exist — run recbole_run.py first.")
+        raise SystemExit(f"ERROR: {_ARTIFACTS_ROOT} does not exist - run recbole_run.py first.")
     pairs = []
     for ds_dir in sorted(_ARTIFACTS_ROOT.iterdir()):
         if not ds_dir.is_dir():
@@ -608,6 +616,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Run RecBole post-hoc evaluation (group + beyond-accuracy metrics)."
     )
+    parser.add_argument("--seed", type=int, required=True, help="Thinning seed of the replicate")
 
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
@@ -673,12 +682,12 @@ def main():
     if args.external_file and not (args.dataset and args.model):
         parser.error("-e/--external-file requires --dataset and --model.")
 
-    # ── Single checkpoint via -f ──────────────────────────────────────────────
+    # -- Single checkpoint via -f ----------------------------------------------
     if args.filetrained:
         _run_checkpoint(args.filetrained, overwrite=args.overwrite)
         return
 
-    # ── Debug-only: direct recommendation TSV via -e ─────────────────────────
+    # -- Debug-only: direct recommendation TSV via -e -------------------------
     if args.external_file:
         _run_external_recommendations(
             args.external_file, overwrite=args.overwrite,
@@ -686,7 +695,7 @@ def main():
         )
         return
 
-    # ── Single dataset/model ──────────────────────────────────────────────────
+    # -- Single dataset/model --------------------------------------------------
     if args.dataset:
         if not args.model:
             parser.error("--dataset requires --model.")
@@ -695,7 +704,7 @@ def main():
         _dispatch_artifact(meta, args.overwrite, args.dataset, args.model)
         return
 
-    # ── --all ─────────────────────────────────────────────────────────────────
+    # -- --all -----------------------------------------------------------------
     pairs = _discover_pairs(args.filter, args.model)
     print(f"Found {len(pairs)} artifact(s) to evaluate:")
     for ds, m in pairs:

@@ -1,40 +1,39 @@
 """
-Quét data/processed/, tự sinh Elliot config (.yml) vào external/elliot/config_files/.
+Generate Elliot config files (.yml) for one replicate from data/processed/seed<S>/
+into external/elliot/config_files/seed<S>/.
 
-Path resolution trong Elliot (quan trọng):
-- train_path, test_path, attribute_file
-    → resolve qua _safe_set_path() từ thư mục config_files/
-    → cần prefix ../../../  (3 cấp lên đến project root)
-- path_output_rec_result, path_output_rec_performance, path_log_folder
-    → resolve qua os.path.abspath() từ CWD = external/elliot/
-    → cần prefix ../../    (2 cấp lên đến project root)
+Path resolution in Elliot:
+- train_path, valid_path, test_path, attribute_file are resolved from the config
+  directory (config_files/seed<S>/), so they need a ../../../../ prefix to reach
+  the project root.
+- path_output_rec_result, path_output_rec_performance and path_log_folder are
+  resolved from the CWD (external/elliot/), so they need a ../../ prefix.
 
-Cách dùng:
-    python scripts/generate_elliot_configs.py --model ItemKNN
-    python scripts/generate_elliot_configs.py --model VSM
-    python scripts/generate_elliot_configs.py --model FunkSVD
-    python scripts/generate_elliot_configs.py --model ItemKNN VSM FunkSVD
-    python scripts/generate_elliot_configs.py --model FunkSVD --filter hm_random --overwrite
+Usage:
+    python scripts/generate_elliot_configs.py --seed 2020 --model ItemKNN VSM
+    python scripts/generate_elliot_configs.py --seed 2020 --model ItemKNN --filter hm_random --overwrite
 """
 import argparse
+import sys
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
-CONFIG_OUT_DIR = PROJECT_ROOT / "external" / "elliot" / "config_files"
+sys.path.insert(0, str(PROJECT_ROOT))
+from src.paths import PROCESSED_ROOT, processed_dir, results_dir, run_name  # noqa: E402
 
-# Paths resolved from config_files/ (via _safe_set_path): 3 levels up to project root
-_DATA = "../../../data/processed"
+CONFIG_ROOT = PROJECT_ROOT / "external" / "elliot" / "config_files"
 
-# Paths resolved from CWD = external/elliot/ (via os.path.abspath): 2 levels up
-_RECS_FROM_CWD = "../../results/elliot"
+# Set in main() once --seed is known.
+PROCESSED_DIR: Path
+CONFIG_OUT_DIR: Path
+_DATA: str            # data path as seen from config_files/seed<S>/
+_RECS_FROM_CWD: str   # results path as seen from external/elliot/
 
-# Shared item attribute files (one per dataset, not per experiment folder).
-# Key = folder name prefix, value = path relative to config_files/ (3 levels up).
+# Shared item attribute files (one per dataset, seed-independent).
 _SHARED_ATTR: dict[str, str] = {
-    "hm":     "../../../data/processed/hm_item_attributes.tsv",
-    "amazon": "../../../data/processed/amazon_item_attributes.tsv",
+    "hm":     "../../../../data/processed/hm_item_attributes.tsv",
+    "amazon": "../../../../data/processed/amazon_item_attributes.tsv",
 }
 
 
@@ -50,11 +49,11 @@ def _attr_local_path_for(folder_name: str) -> Path:
     """Return the absolute Path of the attribute file for preflight checks."""
     for prefix in _SHARED_ATTR:
         if folder_name == prefix or folder_name.startswith(prefix + "_"):
-            return PROJECT_ROOT / "data" / "processed" / f"{prefix}_item_attributes.tsv"
+            return PROCESSED_ROOT / f"{prefix}_item_attributes.tsv"
     return PROCESSED_DIR / folder_name / "item_attributes.tsv"
 
 
-# ── Model definition ──────────────────────────────────────────────────────────
+# -- Model definition ----------------------------------------------------------
 
 class _Model(NamedTuple):
     suffix: str
@@ -66,7 +65,7 @@ class _Model(NamedTuple):
     preflight: Callable[[str], Optional[str]]
 
 
-# ── ItemKNN ───────────────────────────────────────────────────────────────────
+# -- ItemKNN -------------------------------------------------------------------
 
 def _itemknn_models_yaml(_: str) -> str:
     return """\
@@ -85,7 +84,7 @@ ITEMKNN = _Model(
 )
 
 
-# ── VSM ───────────────────────────────────────────────────────────────────────
+# -- VSM -----------------------------------------------------------------------
 
 def _vsm_models_yaml(_: str) -> str:
     return """\
@@ -110,14 +109,14 @@ def _vsm_preflight(folder_name: str) -> Optional[str]:
         for prefix in _SHARED_ATTR:
             if folder_name == prefix or folder_name.startswith(prefix + "_"):
                 return (
-                    f"Missing data/processed/{prefix}_item_attributes.tsv — run first:\n"
+                    f"Missing data/processed/{prefix}_item_attributes.tsv - run first:\n"
                     f"  python scripts/build_vsm_item_attributes.py "
                     f"--metadata-path data/raw/metadata_{prefix}.csv "
                     f"--global-output data/processed/{prefix}_item_attributes.tsv "
                     f"--dataset {prefix}"
                 )
         return (
-            f"Missing item_attributes.tsv for {folder_name} — run first:\n"
+            f"Missing item_attributes.tsv for {folder_name} - run first:\n"
             f"  python scripts/build_vsm_item_attributes.py "
             f"--metadata-path <metadata.csv> --dataset-dir data/processed/{folder_name}"
         )
@@ -132,48 +131,16 @@ VSM = _Model(
 )
 
 
-# ── FunkSVD ───────────────────────────────────────────────────────────────────
-
-def _funksvd_models_yaml(_: str) -> str:
-    return """\
-    FunkSVD:
-      meta:
-        save_recs: False
-        validation_metric: nDCG@20
-        validation_rate: 1
-      epochs: 100
-      batch_size: 512
-      factors: 64
-      lr: 0.0001
-      reg_w: 0.1
-      reg_b: 0.001
-      early_stopping:
-        monitor: nDCG@20
-        mode: max
-        patience: 10
-        min_delta: 0.0
-        verbose: True"""
-
-
-FUNKSVD = _Model(
-    suffix="funksvd",
-    models_yaml=_funksvd_models_yaml,
-    data_config_extra=lambda _: "",
-    preflight=lambda _: None,
-)
-
-
-# ── Registry ──────────────────────────────────────────────────────────────────
+# -- Registry ------------------------------------------------------------------
 # Keys are lowercase; --model flag is matched case-insensitively.
 
 MODELS: dict[str, _Model] = {
     "itemknn": ITEMKNN,
     "vsm":     VSM,
-    "funksvd": FUNKSVD,
 }
 
 
-# ── Config builder ────────────────────────────────────────────────────────────
+# -- Config builder ------------------------------------------------------------
 
 def _build_config(folder_name: str, model: _Model) -> str:
     data_extra = model.data_config_extra(folder_name)
@@ -243,13 +210,13 @@ experiment:
 """
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+# -- Helpers -------------------------------------------------------------------
 
 def ensure_results_dirs() -> None:
-    (PROJECT_ROOT / "results" / "elliot").mkdir(parents=True, exist_ok=True)
+    (results_dir(SEED) / "elliot").mkdir(parents=True, exist_ok=True)
 
 
-# ── Generator ─────────────────────────────────────────────────────────────────
+# -- Generator -----------------------------------------------------------------
 
 def generate_train_configs(folders, models: list[_Model], overwrite: bool) -> None:
     CONFIG_OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -258,7 +225,7 @@ def generate_train_configs(folders, models: list[_Model], overwrite: bool) -> No
     for folder in folders:
         missing = [f for f in ("train.tsv", "valid.tsv", "test.tsv") if not (folder / f).exists()]
         if missing:
-            print(f"[SKIP] {folder.name} — missing {', '.join(missing)}")
+            print(f"[SKIP] {folder.name} - missing {', '.join(missing)}")
             skipped_missing += 1
             continue
 
@@ -266,13 +233,13 @@ def generate_train_configs(folders, models: list[_Model], overwrite: bool) -> No
             out_path = CONFIG_OUT_DIR / f"{folder.name}_{model.suffix}.yml"
 
             if out_path.exists() and not overwrite:
-                print(f"[SKIP] {out_path.name} — already exists (use --overwrite)")
+                print(f"[SKIP] {out_path.name} - already exists (use --overwrite)")
                 skipped_existing += 1
                 continue
 
             err = model.preflight(folder.name)
             if err:
-                print(f"[SKIP] {out_path.name} — {err}")
+                print(f"[SKIP] {out_path.name} - {err}")
                 skipped_preflight += 1
                 continue
 
@@ -286,11 +253,12 @@ def generate_train_configs(folders, models: list[_Model], overwrite: bool) -> No
     )
 
 
-# ── CLI ───────────────────────────────────────────────────────────────────────
+# -- CLI -----------------------------------------------------------------------
 
 def main() -> None:
     valid_names = ", ".join(MODELS)
-    parser = argparse.ArgumentParser(description="Generate Elliot config files from data/processed/")
+    parser = argparse.ArgumentParser(description="Generate Elliot config files for one replicate.")
+    parser.add_argument("--seed", type=int, required=True, help="Thinning seed of the replicate")
     parser.add_argument(
         "--model", nargs="+", metavar="NAME", default=["ItemKNN"],
         help=f"Model(s) to generate: {valid_names} (default: ItemKNN). Example: --model ItemKNN VSM",
@@ -302,10 +270,17 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    global SEED, PROCESSED_DIR, CONFIG_OUT_DIR, _DATA, _RECS_FROM_CWD
+    SEED = args.seed
+    PROCESSED_DIR = processed_dir(SEED)
+    CONFIG_OUT_DIR = CONFIG_ROOT / run_name(SEED)
+    _DATA = f"../../../../data/processed/{run_name(SEED)}"
+    _RECS_FROM_CWD = f"../../results/runs/{run_name(SEED)}/elliot"
+
     ensure_results_dirs()
 
     if not PROCESSED_DIR.exists():
-        print(f"[ERROR] Directory not found: {PROCESSED_DIR}")
+        print(f"[ERROR] Directory not found: {PROCESSED_DIR} (run scripts/preprocess.py --seed {SEED} first)")
         return
 
     folders = sorted(p for p in PROCESSED_DIR.iterdir() if p.is_dir())

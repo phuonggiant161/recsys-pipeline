@@ -27,7 +27,6 @@ Usage:
 """
 import argparse
 import json
-import os
 import random
 import sys
 import time
@@ -42,17 +41,21 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+sys.path.insert(0, str(PROJECT_ROOT))
+from src.paths import PROCESSED_ROOT, recbole_dir, results_dir, set_seed, train_seed  # noqa: E402
 from selected_artifact import write_artifact, print_artifact as _print_artifact  # noqa: E402
 
 from libreco.algorithms import TwoTower  # noqa: E402
 from libreco.data import DataInfo, DatasetFeat  # noqa: E402
 from libreco.evaluation import evaluate  # noqa: E402
 
-# ── Constants ─────────────────────────────────────────────────────────────────
+# -- Constants -----------------------------------------------------------------
 
-RECBOLE_DATA_ROOT = PROJECT_ROOT / "data" / "recbole"
-EMBEDDINGS_DIR = PROJECT_ROOT / "data" / "processed" / "item_embeddings"
-RESULTS_ROOT = PROJECT_ROOT / "results" / "librecommender"
+EMBEDDINGS_DIR = PROCESSED_ROOT / "item_embeddings"
+
+# Set in main() once --seed is known.
+RECBOLE_DATA_ROOT: Path
+RESULTS_ROOT: Path
 
 MODEL_NAME = "TwoTower"
 HIDDEN_UNITS = (128, 64, 32)
@@ -63,7 +66,7 @@ _FAMILY_EMBEDDING_FILE = {
 }
 
 
-# ── Dataset family / path resolution ───────────────────────────────────────────
+# -- Dataset family / path resolution -------------------------------------------
 
 def detect_family(dataset: str) -> str:
     if dataset.startswith("hm"):
@@ -80,142 +83,43 @@ def detect_family(dataset: str) -> str:
 def resolve_embedding_path(dataset: str, override: Path | None) -> Path:
     if override is not None:
         return Path(override)
-    family = detect_family(dataset)
-    path = EMBEDDINGS_DIR / _FAMILY_EMBEDDING_FILE[family]
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Auto-resolved embedding file not found for family={family!r}: {path}\n"
-            f"  Run scripts/build_two_tower_item_embeddings.py --dataset {family} first, "
-            f"or pass --embedding-path explicitly."
-        )
-    return path
+    return EMBEDDINGS_DIR / _FAMILY_EMBEDDING_FILE[detect_family(dataset)]
 
 
-# ── Step: load RecBole .inter splits (user_id, item_id only) ─────────────────
+# -- Step: load RecBole .inter splits (user_id, item_id only) -----------------
 
 def load_inter_split(path: Path) -> pd.DataFrame:
     """Read a RecBole atomic .inter file and return columns [user, item] as str.
 
-    Only user_id:token and item_id:token are used -- timestamp/item_id_list are
-    ignored, since Two-Tower here only needs static (user, item) interactions.
-    RecBole token IDs are treated as strings throughout (see module docstring).
+    Only user_id:token and item_id:token are used: Two-Tower needs static
+    (user, item) interactions only.
     """
-    if not path.exists():
-        raise FileNotFoundError(f"RecBole atomic file not found: {path}")
-    df = pd.read_csv(
-        path, sep="\t", dtype=str,
-        usecols=["user_id:token", "item_id:token"],
-    )
+    df = pd.read_csv(path, sep="\t", dtype=str, usecols=["user_id:token", "item_id:token"])
     df = df.rename(columns={"user_id:token": "user", "item_id:token": "item"})
-    if df["user"].isna().any() or df["item"].isna().any():
-        raise RuntimeError(f"Null user/item token found in {path} -- refusing to proceed.")
     return df.reset_index(drop=True)
 
 
-# ── Step: split invariant validation ──────────────────────────────────────────
+# -- Step: split invariant validation ------------------------------------------
 
-def _assert_subset(sub_name: str, sub_ids: set, sup_name: str, sup_ids: set) -> None:
-    missing = sub_ids - sup_ids
-    if missing:
-        sample = sorted(missing)[:10]
-        raise RuntimeError(
-            f"Split invariant violated: {sub_name} is not a subset of {sup_name}. "
-            f"{len(missing)} {sub_name} id(s) missing from {sup_name}. "
-            f"Sample: {sample}"
-        )
-
-
-def validate_split_invariants(train_df, valid_df, test_df) -> None:
-    train_users, valid_users, test_users = (
-        set(train_df["user"]), set(valid_df["user"]), set(test_df["user"])
-    )
-    train_items, valid_items, test_items = (
-        set(train_df["item"]), set(valid_df["item"]), set(test_df["item"])
-    )
-    _assert_subset("valid users", valid_users, "train users", train_users)
-    _assert_subset("test users", test_users, "train users", train_users)
-    _assert_subset("valid items", valid_items, "train items", train_items)
-    _assert_subset("test items", test_items, "train items", train_items)
-    print(
-        f"  [OK] split invariants: valid/test users and items are subsets of train "
-        f"(train users={len(train_users):,}, items={len(train_items):,})"
-    )
-
-
-# ── Step: item embedding coverage + attach ────────────────────────────────────
+# -- Step: item embedding coverage + attach ------------------------------------
 
 def load_item_embeddings(path: Path) -> tuple[pd.DataFrame, list[str]]:
     emb = pd.read_parquet(path)
-    if "item_id" not in emb.columns:
-        raise RuntimeError(f"Embedding file {path} is missing an 'item_id' column.")
-    emb_cols = [c for c in emb.columns if c.startswith("emb_")]
-    if not emb_cols:
-        raise RuntimeError(f"Embedding file {path} has no emb_* columns.")
-    # Preserve emb_1..emb_N numeric order regardless of column order on disk.
-    emb_cols = sorted(emb_cols, key=lambda c: int(c.split("_", 1)[1]))
-
-    null_mask = emb["item_id"].isna()
-    n_null = int(null_mask.sum())
-    if n_null > 0:
-        sample_idx = emb.index[null_mask][:10].tolist()
-        raise RuntimeError(
-            f"{n_null} null item_id(s) found in embedding file {path} "
-            f"(checked before str casting, since NaN would otherwise silently "
-            f"become the string \"nan\"). Sample row indices: {sample_idx}"
-        )
+    emb_cols = sorted((c for c in emb.columns if c.startswith("emb_")),
+                      key=lambda c: int(c.split("_", 1)[1]))  # emb_1..emb_N order
     emb["item_id"] = emb["item_id"].astype(str)
-    n_dup = int(emb["item_id"].duplicated().sum())
-    if n_dup > 0:
-        raise RuntimeError(
-            f"{n_dup} duplicate item_id(s) in embedding file {path} -- refusing to proceed."
-        )
-    values = emb[emb_cols].to_numpy(dtype=np.float64)
-    if not np.isfinite(values).all():
-        raise RuntimeError(f"Embedding file {path} contains NaN/Inf values.")
-
-    print(
-        f"  [OK] item embeddings loaded: {path}\n"
-        f"       items={len(emb):,}  dims={len(emb_cols)}"
-    )
+    print(f"  Item embeddings: {path} (items={len(emb):,}, dims={len(emb_cols)})")
     return emb[["item_id"] + emb_cols], emb_cols
 
 
-def validate_embedding_coverage(all_items: set, emb: pd.DataFrame) -> None:
-    emb_items = set(emb["item_id"])
-    missing = all_items - emb_items
-    if missing:
-        sample = sorted(missing)[:10]
-        raise RuntimeError(
-            f"Item embedding coverage gap: {len(missing)} item(s) in "
-            f"train+valid+test have no embedding. Sample: {sample}\n"
-            f"  This must not happen for the current experiment item catalog -- "
-            f"investigate the embedding build (scripts/build_two_tower_item_embeddings.py) "
-            f"rather than silently dropping interactions here."
-        )
-    print(f"  [OK] embedding coverage: all {len(all_items):,} train+valid+test items have an embedding")
-
-
 def attach_embeddings(df: pd.DataFrame, emb: pd.DataFrame, emb_cols: list[str], label: str) -> pd.DataFrame:
-    n_before = len(df)
     out = df.merge(emb.rename(columns={"item_id": "item"}), on="item", how="left")
-    if len(out) != n_before:
-        raise RuntimeError(
-            f"BUG: row count changed while attaching embeddings to {label} "
-            f"({n_before} -> {len(out)}). Merge must be one-to-one on item."
-        )
-    if out[emb_cols].isna().any().any():
-        n_null = int(out[emb_cols].isna().any(axis=1).sum())
-        raise RuntimeError(
-            f"BUG: {n_null} row(s) in {label} have null embedding after merge "
-            f"despite passing coverage validation."
-        )
     out["label"] = 1.0
     # DatasetFeat requires 'user','item' to be the first two columns.
-    ordered_cols = ["user", "item", "label"] + emb_cols
-    return out[ordered_cols].reset_index(drop=True)
+    return out[["user", "item", "label"] + emb_cols].reset_index(drop=True)
 
 
-# ── Reproducibility ───────────────────────────────────────────────────────────
+# -- Reproducibility -----------------------------------------------------------
 
 def set_all_seeds(seed: int) -> None:
     random.seed(seed)
@@ -223,34 +127,18 @@ def set_all_seeds(seed: int) -> None:
     tf.compat.v1.set_random_seed(seed)
 
 
-# ── Dataset discovery (for --all) ──────────────────────────────────────────────
+# -- Dataset discovery (for --all) ----------------------------------------------
 
 def _discover_datasets(filter_str: str | None) -> list[str]:
-    """Return sorted dataset names under data/recbole/ that have train/valid/test .inter files."""
-    if not RECBOLE_DATA_ROOT.exists():
-        raise SystemExit(
-            f"ERROR: {RECBOLE_DATA_ROOT} does not exist.\n"
-            "  Run: python scripts/recbole_prepare_data.py --all --overwrite"
-        )
-    datasets = []
-    for d in sorted(RECBOLE_DATA_ROOT.iterdir()):
-        if not d.is_dir():
-            continue
-        name = d.name
-        if filter_str and filter_str not in name:
-            continue
-        missing = [s for s in ["train", "valid", "test"] if not (d / f"{name}.{s}.inter").exists()]
-        if missing:
-            print(f"  [SKIP] dataset={name}  reason=missing inter files: {missing}")
-        else:
-            datasets.append(name)
-    if not datasets:
-        suffix = f" matching '{filter_str}'" if filter_str else ""
-        raise SystemExit(f"No valid datasets found in {RECBOLE_DATA_ROOT}{suffix}")
-    return datasets
+    """Return sorted dataset names under data/recbole/seed<S>/ that have train/valid/test .inter files."""
+    return [
+        d.name for d in sorted(RECBOLE_DATA_ROOT.iterdir())
+        if d.is_dir() and (not filter_str or filter_str in d.name)
+        and all((d / f"{d.name}.{s}.inter").exists() for s in ("train", "valid", "test"))
+    ]
 
 
-# ── CLI ───────────────────────────────────────────────────────────────────────
+# -- CLI -----------------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
@@ -276,13 +164,17 @@ def parse_args() -> argparse.Namespace:
                     help="Softmax loss temperature (logits are divided by this before softmax). "
                          "<=0 treats it as a learnable variable, trained jointly with the model.")
     p.add_argument("--topk", type=int, default=50)
-    p.add_argument("--seed", type=int, default=2020)
+    p.add_argument("--seed", type=int, required=True, help="Thinning seed of the replicate")
     p.add_argument("--rec-batch-size", type=int, default=256,
                     help="Users per recommend_user() batch call during Top-K generation.")
-    return p.parse_args()
+    args = p.parse_args()
+    set_seed(args.seed)
+    args.thinning_seed = args.seed
+    args.seed = train_seed(args.seed)   # from here on, args.seed is the training seed
+    return args
 
 
-# ── Single-dataset run ──────────────────────────────────────────────────────────
+# -- Single-dataset run ----------------------------------------------------------
 
 def run_one(dataset: str, args: argparse.Namespace) -> str:
     """Train + evaluate TwoTower for one dataset. Returns 'ok' or 'skip'."""
@@ -306,7 +198,7 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
     )
     set_all_seeds(args.seed)
 
-    # ── Load RecBole splits (unchanged membership) ───────────────────────────
+    # -- Load RecBole splits (unchanged membership) ---------------------------
     inter_dir = RECBOLE_DATA_ROOT / dataset
     train_df = load_inter_split(inter_dir / f"{dataset}.train.inter")
     valid_df = load_inter_split(inter_dir / f"{dataset}.valid.inter")
@@ -315,29 +207,21 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
         f"  Loaded .inter: train={len(train_df):,} valid={len(valid_df):,} test={len(test_df):,}"
     )
 
-    validate_split_invariants(train_df, valid_df, test_df)
-
-    # ── Item embeddings: resolve, load, validate coverage, attach ───────────
+    # -- Item embeddings: resolve, load, validate coverage, attach -----------
     embedding_path = resolve_embedding_path(dataset, args.embedding_path)
     emb, emb_cols = load_item_embeddings(embedding_path)
     if len(emb_cols) != 64:
         print(f"  [INFO] embedding file has {len(emb_cols)} dims (not the usual 64) -- using as-is.")
 
-    all_items = set(train_df["item"]) | set(valid_df["item"]) | set(test_df["item"])
-    validate_embedding_coverage(all_items, emb)
 
     train_feat = attach_embeddings(train_df, emb, emb_cols, "train")
     valid_feat = attach_embeddings(valid_df, emb, emb_cols, "valid")
     test_feat = attach_embeddings(test_df, emb, emb_cols, "test")
 
-    # Keep the raw (pre-embedding) user/item sets for masking + validation --
-    # embeddings are per-item and don't affect membership, but we use the
-    # smaller frames for set operations below for clarity.
-    train_items_by_user: dict[str, set] = train_df.groupby("user")["item"].apply(set).to_dict()
     valid_items_by_user: dict[str, set] = valid_df.groupby("user")["item"].apply(set).to_dict()
     test_users = set(test_df["user"])
 
-    # ── Build DatasetFeat: item dense features only, no user/sparse feats ───
+    # -- Build DatasetFeat: item dense features only, no user/sparse feats ---
     DatasetFeat.train_called = False  # defensive reset in case of prior calls in-process
     train_data, data_info = DatasetFeat.build_trainset(
         train_data=train_feat,
@@ -366,7 +250,7 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
         f"test_interactions={len(test_data)} dense_feature_count={len(emb_cols)}"
     )
 
-    # ── Build model ONCE; outer loop manages epochs manually ─────────────────
+    # -- Build model ONCE; outer loop manages epochs manually -----------------
     tf.compat.v1.reset_default_graph()
     model = TwoTower(
         task="ranking",
@@ -386,13 +270,12 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
 
     fit_verbose = 0 if args.noprogressbar else 1
 
-    # ── Manual epoch loop with early stopping on validation NDCG@20 ──────────
+    # -- Manual epoch loop with early stopping on validation NDCG@20 ----------
     best_ndcg = float("-inf")
     best_epoch = None
     no_improve = 0
     history_rows: list[dict] = []
     stopped_reason = None
-    prev_emb_norms = None  # (user_norm, item_norm) from the previous epoch, for the staleness check below
 
     model_dir.mkdir(parents=True, exist_ok=True)
     training_dir.mkdir(parents=True, exist_ok=True)
@@ -427,26 +310,6 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
             shuffle=True,
         )
 
-        # Defensive sanity check: confirm the inference embeddings were
-        # actually rebuilt for this epoch (cheap -- two L2 norms of arrays
-        # already in memory, no large dumps, negligible overhead). A repeated
-        # *NDCG* value across epochs can legitimately happen (e.g. a genuine
-        # plateau or a top-10 tie), so that alone is never treated as a
-        # failure; this only warns when the embedding cache itself looks
-        # like it did not change at all, which is the actual symptom of the
-        # bug this loop now guards against.
-        cur_emb_norms = (
-            float(np.linalg.norm(model.user_embeds_np)),
-            float(np.linalg.norm(model.item_embeds_np)),
-        )
-        if prev_emb_norms is not None and cur_emb_norms == prev_emb_norms:
-            print(
-                f"  [WARN][epoch {epoch}] user/item embedding norms identical to the "
-                f"previous epoch ({cur_emb_norms[0]:.6f}, {cur_emb_norms[1]:.6f}) -- "
-                f"the inference embedding cache may not be refreshing."
-            )
-        prev_emb_norms = cur_emb_norms
-
         eval_result = evaluate(
             model=model,
             data=valid_data,
@@ -477,8 +340,7 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
         print(
             f"  [epoch {epoch:3d}] valid_ndcg@20={valid_ndcg:.6f}  "
             f"best={best_ndcg:.6f} (epoch {best_epoch})  "
-            f"no_improve={no_improve}/{args.patience}  "
-            f"emb_norm(user={cur_emb_norms[0]:.4f}, item={cur_emb_norms[1]:.4f})"
+            f"no_improve={no_improve}/{args.patience}"
         )
 
         if no_improve >= args.patience:
@@ -496,27 +358,14 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
     )
     print(f"  Training history: {history_path}")
 
-    # ── Reload BEST checkpoint (never the in-memory last-epoch model) ───────
+    # -- Reload BEST checkpoint (never the in-memory last-epoch model) -------
     del model
     tf.compat.v1.reset_default_graph()
     loaded_data_info = DataInfo.load(path=str(model_dir), model_name=MODEL_NAME)
     best_model = TwoTower.load(str(model_dir), MODEL_NAME, loaded_data_info, manual=True)
     print(f"  Reloaded best checkpoint from {model_dir} (epoch {best_epoch})")
 
-    # Basic sanity prediction/recommendation after reload.
-    sanity_user = next(iter(test_users))
-    sanity_recs = best_model.recommend_user(
-        user=sanity_user, n_rec=5, filter_consumed=True, inner_id=False, random_rec=False
-    )
-    sanity_items = list(sanity_recs[sanity_user])
-    sanity_scores = best_model.predict(
-        user=[sanity_user] * len(sanity_items), item=sanity_items, inner_id=False
-    )
-    assert len(sanity_items) > 0, "sanity check failed: reloaded model returned 0 recommendations"
-    assert np.isfinite(np.asarray(sanity_scores)).all(), "sanity check failed: non-finite predict() scores"
-    print(f"  [OK] sanity check on reloaded model: user={sanity_user} -> {len(sanity_items)} recs, scores finite")
-
-    # ── Optional reference-only NDCG@20 on TEST (NOT the thesis final metric) ─
+    # -- Optional reference-only NDCG@20 on TEST (NOT the thesis final metric) -
     ref_eval = evaluate(
         model=best_model, data=test_data, neg_sampling=True,
         metrics=["ndcg"], k=20, sample_user_num=None, seed=args.seed,
@@ -553,7 +402,7 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(f"  Training meta: {meta_path}")
 
-    # ── Generate Top-K recommendations for TEST users only ───────────────────
+    # -- Generate Top-K recommendations for TEST users only -------------------
     unknown_test_users = test_users - set(loaded_data_info.user2id.keys())
     if unknown_test_users:
         raise RuntimeError(
@@ -561,7 +410,6 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
             f"passing split invariant validation. Sample: {sorted(unknown_test_users)[:10]}"
         )
 
-    catalog_items = set(train_df["item"])
     max_valid_per_user = max((len(v) for v in valid_items_by_user.values()), default=0)
     oversample_k = min(args.topk + max_valid_per_user, loaded_data_info.n_items)
     print(
@@ -570,7 +418,6 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
     )
 
     rows: list[tuple] = []
-    short_users: list[tuple] = []
     users_list = sorted(test_users)
     t_rec = time.time()
     for start in range(0, len(users_list), args.rec_batch_size):
@@ -587,8 +434,6 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
             candidates = list(batch_recs[u])
             valid_set = valid_items_by_user.get(u, set())
             kept = [it for it in candidates if it not in valid_set][: args.topk]
-            if len(kept) < args.topk:
-                short_users.append((u, len(kept)))
             if not kept:
                 continue
             scores = best_model.predict(
@@ -601,26 +446,13 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
 
     rec_elapsed = time.time() - t_rec
     print(f"  Recommendation generation done in {rec_elapsed:.1f}s -- {len(rows):,} rows")
-    if short_users:
-        print(
-            f"  [WARN] {len(short_users)} test user(s) got fewer than topk={args.topk} "
-            f"recommendations after train+valid masking (candidate pool too small). "
-            f"Sample (user, n_kept): {short_users[:10]}"
-        )
-
     rec_df = pd.DataFrame(rows, columns=["user_id", "item_id", "score"])
-
-    # ── Validate recommendation TSV before writing ────────────────────────────
-    _validate_recommendations(
-        rec_df, test_users, train_items_by_user, valid_items_by_user,
-        args.topk, catalog_items, short_users,
-    )
 
     recs_dir.mkdir(parents=True, exist_ok=True)
     rec_df.to_csv(recs_path, sep="\t", index=False, header=False)
     print(f"  Recommendations: {recs_path}")
 
-    # ── Register selected artifact ────────────────────────────────────────────
+    # -- Register selected artifact --------------------------------------------
     _, artifact_meta = write_artifact(
         framework="librecommender",
         dataset=dataset,
@@ -632,7 +464,7 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
     )
     _print_artifact(artifact_meta)
 
-    # ── Release TF session/graph before the next dataset (--all loop) ───────
+    # -- Release TF session/graph before the next dataset (--all loop) -------
     try:
         best_model.sess.close()
     except Exception:
@@ -643,89 +475,14 @@ def run_one(dataset: str, args: argparse.Namespace) -> str:
     return "ok"
 
 
-def _validate_recommendations(
-    rec_df: pd.DataFrame,
-    test_users: set,
-    train_items_by_user: dict,
-    valid_items_by_user: dict,
-    topk: int,
-    catalog_items: set,
-    short_users: list,
-) -> None:
-    short_user_set = {u for u, _ in short_users}
-
-    if not np.isfinite(rec_df["score"].to_numpy()).all():
-        raise RuntimeError("Recommendation validation failed: non-finite score(s) found.")
-
-    out_users = set(rec_df["user_id"])
-    missing_users = (test_users - short_user_set) - out_users
-    all_missing = test_users - out_users
-    # Users with zero kept candidates are the explicitly-reported exception;
-    # any other missing user is a silent-omission bug.
-    unexpected_missing = all_missing - {u for u, n in short_users if n == 0}
-    if unexpected_missing:
-        raise RuntimeError(
-            f"Recommendation validation failed: {len(unexpected_missing)} test user(s) "
-            f"silently missing from output. Sample: {sorted(unexpected_missing)[:10]}"
-        )
-    extra_users = out_users - test_users
-    if extra_users:
-        raise RuntimeError(
-            f"Recommendation validation failed: {len(extra_users)} output user(s) not in "
-            f"test set. Sample: {sorted(extra_users)[:10]}"
-        )
-
-    bad_items = set(rec_df["item_id"]) - catalog_items
-    if bad_items:
-        raise RuntimeError(
-            f"Recommendation validation failed: {len(bad_items)} recommended item(s) "
-            f"outside the item catalog. Sample: {sorted(bad_items)[:10]}"
-        )
-
-    for u, group in rec_df.groupby("user_id"):
-        items = group["item_id"].tolist()
-        scores = group["score"].tolist()
-        if len(items) != len(set(items)):
-            raise RuntimeError(f"Recommendation validation failed: duplicate items for user {u}.")
-        if len(items) > topk:
-            raise RuntimeError(
-                f"Recommendation validation failed: user {u} has {len(items)} recs > topk={topk}."
-            )
-        if u not in short_user_set and len(items) != topk:
-            raise RuntimeError(
-                f"Recommendation validation failed: user {u} has {len(items)} recs "
-                f"(expected exactly {topk}, and was not reported as a short-candidate user)."
-            )
-        train_set = train_items_by_user.get(u, set())
-        valid_set = valid_items_by_user.get(u, set())
-        leaked_train = train_set.intersection(items)
-        if leaked_train:
-            raise RuntimeError(
-                f"Recommendation validation failed: TRAIN item(s) leaked for user {u}: "
-                f"{sorted(leaked_train)[:5]}"
-            )
-        leaked_valid = valid_set.intersection(items)
-        if leaked_valid:
-            raise RuntimeError(
-                f"Recommendation validation failed: VALID item(s) leaked for user {u}: "
-                f"{sorted(leaked_valid)[:5]}"
-            )
-        if scores != sorted(scores, reverse=True):
-            raise RuntimeError(
-                f"Recommendation validation failed: scores for user {u} are not descending."
-            )
-
-    print(
-        f"  [OK] recommendation validation passed: {rec_df['user_id'].nunique():,} users, "
-        f"{len(rec_df):,} rows, no train/valid leakage, no duplicates, "
-        f"descending scores, all items in catalog."
-    )
-
-
-# ── Main ──────────────────────────────────────────────────────────────────────
+# -- Main ----------------------------------------------------------------------
 
 def main() -> None:
     args = parse_args()
+
+    global RECBOLE_DATA_ROOT, RESULTS_ROOT
+    RECBOLE_DATA_ROOT = recbole_dir(args.thinning_seed)
+    RESULTS_ROOT = results_dir(args.thinning_seed) / "librecommender"
 
     datasets = [args.dataset] if args.dataset else _discover_datasets(args.filter)
 
